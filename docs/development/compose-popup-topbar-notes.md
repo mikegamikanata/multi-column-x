@@ -7,6 +7,8 @@
 ## 対象ファイル
 
 - `src-tauri/src/lib.rs` — メインウィンドウの `CloseRequested` ハンドラ
+- `src-tauri/src/inject/_src/popup_toolbar.ts` — ポップアップ／投稿ウィンドウの下部バー
+- `src-tauri/src/inject/_src/popup_toolbar_space.ts` — 下部バーの分だけページ下端を空ける処理
 
 ## Tauri ウィンドウの close() と destroy()（常駐ウィンドウの破棄）
 
@@ -32,8 +34,40 @@
 ## ポップアップ（投稿・アカウントセッション切り替え）
 
 - Tauri v2 の `WebviewWindow` は作成後に `data_directory` を変更できない。そのためポップアップのアカウント（セッション）切り替えは「現在ウィンドウを `close()` → 同位置・同サイズで新ウィンドウを再作成」という設計になっている。同種のセッション切り替え UI を今後作る際は必ずこの制約に当たる。
-- ツールバー高さ（40px）は inject 側の定数（`popup_toolbar.ts` の `TOOLBAR_HEIGHT`）と、コンポーズウィンドウの高さ（`compose.rs` の `COMPOSE_WINDOW_HEIGHT` = コンテンツ 540px + ツールバー 40px）の**両方にマジックナンバーとして重複**している。ツールバー高さを変更する場合は両方を同期する必要があり、キーボードショートカット追加時の複数箇所同期と同種のデグレしやすいポイント。
+- ツールバー高さ（40px）は inject 側の定数（`popup_toolbar.ts` の `TOOLBAR_HEIGHT`）と、コンポーズウィンドウの高さ（`compose.rs` の `COMPOSE_WINDOW_HEIGHT` = コンテンツ 540px + ツールバー 40px）の**両方にマジックナンバーとして重複**している。ツールバー高さを変更する場合は両方を同期する必要があり、キーボードショートカット追加時の複数箇所同期と同種のデグレしやすいポイント。`popup_toolbar_space.ts` は高さを定数で持たず、`window.__mcxReserveToolbarSpace(toolbar, TOOLBAR_HEIGHT, addEndSpace)` の引数で受け取るので、重複箇所は増えていない。
 - ツールバーは inject スクリプト（`popup_toolbar.ts`）が DOM の下端に `position: fixed; bottom: 0; z-index: 99999` で注入する方式。これは同一 WebView 内への注入なので z-index が機能する。親子 WebView 間で z-index が機能しない（`CLAUDE.md` 記載）話とは別の話であり、混同しないこと。
+
+### 下部バー分の領域確保（`popup_toolbar_space.ts`）
+
+バーはページに**重ねて**描画するため、そのままだとページの下端に固定された操作部品がバーの裏に隠れる。`popup_toolbar.ts` はバーを表示した直後に `window.__mcxReserveToolbarSpace`（`popup_toolbar_space.ts` が公開）を呼び、下端の領域を空ける（バーを表示しないページは何も変えない）。`build_popup_init_script` では `popup_toolbar` より前に連結する（Rust のテストで順序を検証）。実測結果は [inject-ipc-shortcuts-notes.md](inject-ipc-shortcuts-notes.md) の「ポップアップ下部バーの領域確保」を参照。
+
+**印と判定条件**: 対象要素に属性 `data-mcx-toolbar-space` を付け、専用の `<style>` の `!important` で持ち上げる。表の「下端付近」「上端付近」は、computed の `bottom` / `top` が 0px 以上、バーの高さ（40px）未満であること。
+
+| 印       | 条件                                                           | 適用する指定                                    |
+| -------- | -------------------------------------------------------------- | ----------------------------------------------- |
+| `full`   | `position: fixed` で、`bottom` が下端付近かつ `top` が上端付近 | `bottom: 40px`、`max-height: calc(100% - 40px)` |
+| `bottom` | `fixed` または `sticky` で、`bottom` が下端付近（上記以外）    | `bottom: 40px`                                  |
+
+対象外は、`html` / `body`（スクロールロックで全高の固定表示になることがある）、バー自身とその子孫、`offsetParent` を持つ `fixed`（ビューポート以外が基準）。`bottom` の指定値が `auto` の要素は `bottom` の印を付けない。`fixed` の `bottom: auto` は `getComputedStyle` だと実寸の px になるため、`computedStyleMap()` の指定値で見分ける（この確認は `full` の判定より後）。
+
+**再判定**: `MutationObserver`（要素の追加、`class` / `style` 属性）、`transitionend` / `animationend`、`resize` をきっかけに、`requestAnimationFrame` で 1 フレームにまとめて判定し直す。`html` / `body` の属性変化と `resize` は全要素を見る。印が付いた要素の再判定は次の順で行う。
+
+1. `scrollTop` / `scrollLeft` を控える（印を外す間に要素の高さが伸びると、末尾まで送ったスクロールが戻されるため）。
+2. 測定用属性 `data-mcx-toolbar-measuring` を付ける。この間は `transition-duration` / `transition-delay` を `0s`、`scroll-behavior` を `auto` にする。印の着脱で遷移が始まらないようにするためで、`transition: none` にしないのは実行中のアニメーションを打ち切ってしまうため。
+3. 印を外して判定し直す（付いたままだと computed が持ち上げ後の値になる）。
+4. `getComputedStyle` を読んでスタイルを確定させ、スクロール位置を戻してから、測定用属性を外す。
+
+**末尾の余白**: X 以外のホストでは、通常の流れの末尾がバーに隠れないよう `body::after`（高さ 40px のブロック）を足す。サイト自身の `body` の padding は上書きしない。X（`x.com` / `twitter.com` とサブドメイン）では足さない。X は `body` がビューポート高に固定されていて余白が末尾の表示に効かず、投稿ウィンドウや設定に 40px の余分なスクロールを増やすだけだったため（実測は [inject-ipc-shortcuts-notes.md](inject-ipc-shortcuts-notes.md)）。ホストの判定は `popup_toolbar.ts` の `isXHostname` で行い、第 3 引数 `addEndSpace` で渡す（inject はファイル間で import できないため、判定を `popup_toolbar_space.ts` に複製しない）。`html { scroll-padding-bottom: 40px }` と下端固定要素の持ち上げは、どのホストでも行う。
+
+**表示領域を物理的に分ける方式（バーを別 WebView にする）を採らなかった理由**: バーの機能は X ページの React fiber（動画の情報）・IndexedDB（公式設定）・`location` を必要とするため、別 WebView からは直接使えない。加えて Linux・Android はウィンドウ／View の構成の作り替えが大きい。
+
+**既知の限界**:
+
+- `bottom` が `auto`（上端基準で下端付近に置いた部品）や、`bottom` が負の部品は持ち上げない。`offsetParent` を持つ `fixed`、Shadow DOM / iframe の中も対象外。
+- CSS ルールの追加だけ、`class` / `style` 以外の属性の変化、祖先の `class` / `style` の変化で印の無い子孫の配置が変わる場合は、他のきっかけが来るまで再判定しない。
+- `computedStyleMap()` が無い WebView では `bottom: auto` を見分けられず、下端付近の要素に `bottom` の印を付けうる（macOS / Linux では未確認）。
+- X 以外の画面ぴったりのページには 40px の余分なスクロールが増える。
+- X のページには末尾の余白を足さないため、X でも `body` が伸びる通常の流れのページは、末尾の 40px に部品があるとバーの裏に残りうる。実測した `/ja/tos` はもともとの下余白があり、末尾まで送っても最下部の文字（下端 1266px）はバー（上端 1274px）より上だった。
 
 ## TopBar
 

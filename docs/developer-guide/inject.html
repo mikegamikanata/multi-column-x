@@ -419,7 +419,7 @@
             <p>
               ポップアップ／コンポーズ窓は
               <code>build_popup_init_script</code>：dom_observer → 言語 → i18n →
-              アカウント等の window 変数 → popup_toolbar →
+              アカウント等の window 変数 → popup_toolbar_space → popup_toolbar →
               popup_video_autoplay。<code>minimal_injection</code>（external
               カラム）は custom_css のみ。
             </p>
@@ -529,6 +529,13 @@
             は invoke、Android は
             <code>__mcxPopupBridge</code>
             に投げます。ポップアップは言語の即時切替の対象外で、作成時の言語で固定されます。
+          </p>
+          <p>
+            ツールバーはページに重ねて描画するため、<code
+              >popup_toolbar_space</code
+            >
+            がページ下端の固定部品を持ち上げて領域を空けます。判定条件と限界は
+            <code>docs/development/compose-popup-topbar-notes.md</code>。
           </p>
 
           <h3 id="detail-header">header_customizer：React 製で大きい理由</h3>
