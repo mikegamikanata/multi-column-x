@@ -1118,6 +1118,63 @@ describe("inject/popup_toolbar の動画ダウンロード進捗イベント受�
   });
 });
 
+describe("inject/popup_toolbar の下端の領域確保", () => {
+  beforeEach(() => {
+    window.__TAURI__ = { core: { invoke: tauriInvokeMock } };
+    window.__mcxAccounts = accounts;
+    window.__mcxCurrentAccountId = "acc1";
+    window.__mcxTargetHref = "";
+    window.__mcxEscCloseEnabled = false;
+    delete window.__mcxPopupBridge;
+  });
+
+  // 残したままだと、以降の再 import でも領域確保が呼ばれてしまう。
+  afterEach(() => {
+    delete window.__mcxReserveToolbarSpace;
+  });
+
+  it("下部バーを表示すると、バーの要素と高さ40pxを指定して下端の領域を空ける", async () => {
+    const reserveMock = vi.fn(() => () => undefined);
+    window.__mcxReserveToolbarSpace = reserveMock;
+
+    await importToolbar();
+
+    expect(reserveMock).toHaveBeenCalledTimes(1);
+    expect(reserveMock).toHaveBeenCalledWith(
+      document.getElementById("tv-popup-toolbar"),
+      40,
+    );
+  });
+
+  it("アカウントが登録されていないときは下端の領域を空ける処理を呼ばない", async () => {
+    window.__mcxAccounts = [];
+    const reserveMock = vi.fn(() => () => undefined);
+    window.__mcxReserveToolbarSpace = reserveMock;
+
+    await importToolbar();
+
+    expect(reserveMock).not.toHaveBeenCalled();
+  });
+
+  it("バーを表示しないページは何も変えない", async () => {
+    window.__mcxAccounts = [];
+    const el = document.createElement("div");
+    el.style.cssText = "position: fixed; bottom: 0";
+    document.body.appendChild(el);
+    vi.resetModules();
+    await import("./popup_toolbar_space");
+
+    await importToolbar();
+
+    expect(getComputedStyle(el).bottom).toBe("0px");
+    const styles = Array.from(document.querySelectorAll("style"))
+      .map((style) => style.textContent)
+      .join("\n");
+    expect(styles).not.toContain("body::after");
+    el.remove();
+  });
+});
+
 /** かな・カタカナ・漢字を1文字でも含むか（英語表示の検証用） */
 function containsJapanese(text: string): boolean {
   return /[\u3040-\u30ff\u4e00-\u9fff]/.test(text);

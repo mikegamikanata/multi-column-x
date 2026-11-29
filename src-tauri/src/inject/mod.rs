@@ -274,10 +274,12 @@ pub fn build_popup_init_script(
     esc_close_enabled: bool,
     language: &str,
 ) -> String {
+    // popup_toolbar が呼び出すため、popup_toolbar より先に連結する。
+    let popup_toolbar_space = include_str!("popup_toolbar_space.js");
     let popup_toolbar = include_str!("popup_toolbar.js");
     let popup_video_autoplay = include_str!("popup_video_autoplay.js");
     format!(
-        "{}\n{}\n{}\nwindow.{}={};window.{}={};window.{}={};window.{}={};\n{}\n{}",
+        "{}\n{}\n{}\nwindow.{}={};window.{}={};window.{}={};window.{}={};\n{}\n{}\n{}",
         DOM_OBSERVER_HUB,
         language_script(language),
         I18N_HUB,
@@ -289,6 +291,7 @@ pub fn build_popup_init_script(
         js_string(target_href),
         globals::MCX_ESC_CLOSE_ENABLED,
         esc_close_enabled,
+        popup_toolbar_space,
         popup_toolbar,
         popup_video_autoplay
     )
@@ -1002,6 +1005,18 @@ mod tests {
             .find("tv-popup-toolbar")
             .expect("popup toolbar marker not found");
         assert!(hub_pos < toolbar_pos);
+    }
+
+    #[test]
+    fn ポップアップの初期化スクリプトに領域を空ける処理がバーより先に含まれる() {
+        let script = build_popup_init_script("[]", "acc1", "", true, "ja");
+        let space_pos = script
+            .find("data-mcx-toolbar-space")
+            .expect("toolbar space marker not found");
+        let toolbar_pos = script
+            .find("tv-popup-toolbar")
+            .expect("popup toolbar marker not found");
+        assert!(space_pos < toolbar_pos);
     }
 
     #[test]

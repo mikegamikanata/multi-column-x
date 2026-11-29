@@ -551,6 +551,8 @@ function extractVideoIdFromPlayer(startEl?: Element | null): string | null {
   function inject() {
     const doInject = () => {
       document.body.appendChild(toolbar);
+      // バーはページに重ねて描画するため、その分だけページ下端の領域を空ける。
+      window.__mcxReserveToolbarSpace?.(toolbar, TOOLBAR_HEIGHT);
       updateDownloadButtonVisibility();
 
       // ポップアップで開かれるページは動画詳細ページとは限らないため、動画プレイヤーの

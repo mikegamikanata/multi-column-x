@@ -163,6 +163,11 @@ declare global {
       id: number;
     }) => void;
     __mcxDomObserver?: McxDomObserver;
+    /**
+     * ツールバーの高さ分だけページ下端の領域を空ける。popup_toolbar_space.ts が公開し、
+     * 戻り値は解除関数。
+     */
+    __mcxReserveToolbarSpace?: (toolbar: Element, height: number) => () => void;
     __mcxLang?: string;
     __mcxI18n?: McxI18n;
   }
