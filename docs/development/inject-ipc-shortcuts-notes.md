@@ -382,3 +382,20 @@ body:has([data-testid="BottomBar"] [role="navigation"])
 
 - CSS のセレクタは inject に直書きしており、`headerCustomizerTypes.ts` の `BOTTOM_BAR_NAVIGATION_SELECTOR` との一致は `mobile_area_hide.test.ts` で確認している。
 - 当方の inject がこの事象に関与しているかは未切り分け（素の x.com は未確認）。
+
+## ポップアップ下部バーの領域確保（`popup_toolbar_space.ts`）
+
+ポップアップ／投稿ウィンドウの下部バー（高さ 40px）に、X の下端固定の部品が隠れないようにする。判定条件と設計判断は [compose-popup-topbar-notes.md](compose-popup-topbar-notes.md)「下部バー分の領域確保」を参照。
+
+### 実 DOM で確認した事実（2026-11-29、Windows の WebView2 + CDP）
+
+- **X は下端基準の `fixed` を多用する**。
+- 補正前にバーの裏へ隠れた部品:
+  - 画像の拡大表示の返信・リポスト・いいねの列（`#layers` 内の `fixed` の `role="group"`）
+  - 幅 412 の下部タブバーと、画像ビューアの操作列
+  - 幅広の左メニュー下端のアカウントメニュー
+  - チャット / Grok ドロワー（画面下端に置かれた高さ 0 の `fixed`）
+- 補正後は、幅 1805x1314 と幅 412x800 の両方で、下端 40px に残る固定部品は無かった。
+- 幅 412 は CDP のビューポート指定によるもので、**Android 実機・エミュレータの結果ではない**。
+- 負荷: ホーム（約 2949 要素）を約 6 秒スクロールして、判定の `getComputedStyle` は合計約 29ms、long task は 0 件。
+- 副作用: 投稿ウィンドウなど画面ぴったりのページには 40px の余分なスクロールが増える。投稿ウィンドウでは末尾まで送ると本文の先頭が固定ヘッダーの下に入る。

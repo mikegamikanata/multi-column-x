@@ -190,6 +190,7 @@ multi-column-x/
             │   ├── ng_word.ts / ng_word_matcher.ts  # NG ワードフィルタ
             │   ├── notification_header_hide.ts # 通知ページの設定ヘッダー非表示
             │   ├── popup_toolbar.ts  # ポップアップツールバー（アカウント切替）
+            │   ├── popup_toolbar_space.ts # ツールバーの高さ分だけページ下端を空ける（下端固定の部品を持ち上げる）
             │   ├── popup_video_autoplay.ts # ポップアップ動画の自動再生（playButton を click → 生成された video を再生。body 出現後に開始）
             │   ├── repost_hide_matcher.ts # 指定ユーザーのリポスト非表示判定
             │   ├── return_to_last_read.ts / return_to_last_read_logic.ts # 前回の境目へ戻るボタン・写真閲覧後の位置復元

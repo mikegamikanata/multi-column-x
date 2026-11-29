@@ -183,7 +183,7 @@ Object.assign(window.MCX_DATA.flows, {
         to: "pop",
         label: "build_popup_init_script を付けて生成",
         detail:
-          "<p>ポップアップには popup_toolbar と popup_video_autoplay が注入されます（アカウント一覧・現在のアカウント・対象 href・Esc 設定・言語を window 変数として埋め込む）。</p>",
+          "<p>ポップアップには popup_toolbar_space・popup_toolbar・popup_video_autoplay が注入されます（アカウント一覧・現在のアカウント・対象 href・Esc 設定・言語を window 変数として埋め込む）。</p>",
         files: ["src-tauri/src/inject/mod.rs"],
       },
     ],
@@ -730,6 +730,20 @@ Object.assign(window.MCX_DATA.catalogs, {
         ],
       },
       {
+        name: "popup_toolbar_space.ts",
+        summary:
+          "ツールバーはページに重ねて描画するため、その高さ分だけページ下端を空ける。下端付近の fixed / sticky 要素に印を付けて持ち上げ、末尾に余白を足す。DOM の変化・アニメーション終了・resize で再判定する。",
+        enable: "ツールバーを表示したときに popup_toolbar が呼び出す",
+        target: "ポップアップ / コンポーズ",
+        platform: "共通",
+        test: "あり",
+        kind: "ポップアップ専用",
+        files: [
+          INJ + "popup_toolbar_space.ts",
+          INJ + "popup_toolbar_space.test.ts",
+        ],
+      },
+      {
         name: "popup_video_autoplay.ts",
         summary:
           "動画ポップアップ（href に /video/ を含む）で動画を自動再生。初期表示は playButton のみで、click 後に X が video を生成して再生する。拒否されたらミュートで再試行。",
@@ -960,6 +974,7 @@ Object.assign(window.MCX_DATA.details, {
     body: "<p>起動時に Rust が埋めた <code>__mcxAccounts</code> / <code>__mcxCurrentAccountId</code> / <code>__mcxTargetHref</code> / <code>__mcxEscCloseEnabled</code> を読みます。Rust への経路は desktop が <code>invoke</code>、Android が <code>__mcxPopupBridge.postMessage</code>。動画ダウンロード進捗は <code>listen('video-download-progress')</code> で受けます。公式設定のホワイトリストキーは <code>src/constants/ipc.ts</code> の <code>OFFICIAL_SETTINGS_WHITELIST_KEYS</code> と同値を保つ必要があります（import 不可のため重複定義）。</p>",
     files: [
       "src-tauri/src/inject/_src/popup_toolbar.ts",
+      "src-tauri/src/inject/_src/popup_toolbar_space.ts",
       "src-tauri/gen/android/app/src/main/java/com/natsuyasai/multicolumnx/PopupSessionBridge.kt",
     ],
     related: ["inject.tauri-ipc", "inject.android-bridge"],
