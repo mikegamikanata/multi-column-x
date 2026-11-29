@@ -1119,6 +1119,15 @@ describe("inject/popup_toolbar の動画ダウンロード進捗イベント受�
 });
 
 describe("inject/popup_toolbar の下端の領域確保", () => {
+  const originalLocation = window.location;
+
+  function openPage(url: string): void {
+    Object.defineProperty(window, "location", {
+      configurable: true,
+      value: new URL(url),
+    });
+  }
+
   beforeEach(() => {
     window.__TAURI__ = { core: { invoke: tauriInvokeMock } };
     window.__mcxAccounts = accounts;
@@ -1126,14 +1135,19 @@ describe("inject/popup_toolbar の下端の領域確保", () => {
     window.__mcxTargetHref = "";
     window.__mcxEscCloseEnabled = false;
     delete window.__mcxPopupBridge;
+    openPage("https://x.com/home");
   });
 
   // 残したままだと、以降の再 import でも領域確保が呼ばれてしまう。
   afterEach(() => {
     delete window.__mcxReserveToolbarSpace;
+    Object.defineProperty(window, "location", {
+      configurable: true,
+      value: originalLocation,
+    });
   });
 
-  it("下部バーを表示すると、バーの要素と高さ40pxを指定して下端の領域を空ける", async () => {
+  it("Xのページで下部バーを表示すると、末尾の余白なしで高さ40pxの領域を空ける", async () => {
     const reserveMock = vi.fn(() => () => undefined);
     window.__mcxReserveToolbarSpace = reserveMock;
 
@@ -1143,7 +1157,28 @@ describe("inject/popup_toolbar の下端の領域確保", () => {
     expect(reserveMock).toHaveBeenCalledWith(
       document.getElementById("tv-popup-toolbar"),
       40,
+      false,
     );
+  });
+
+  it("twitter.comとそのサブドメインのページでも末尾の余白は指定しない", async () => {
+    for (const url of [
+      "https://twitter.com/home",
+      "https://mobile.twitter.com/home",
+    ]) {
+      openPage(url);
+      window.__mcxAccounts = accounts;
+      const reserveMock = vi.fn(() => () => undefined);
+      window.__mcxReserveToolbarSpace = reserveMock;
+
+      await importToolbar();
+
+      expect(reserveMock).toHaveBeenCalledWith(
+        document.getElementById("tv-popup-toolbar"),
+        40,
+        false,
+      );
+    }
   });
 
   it("アカウントが登録されていないときは下端の領域を空ける処理を呼ばない", async () => {
@@ -1157,6 +1192,8 @@ describe("inject/popup_toolbar の下端の領域確保", () => {
   });
 
   it("バーを表示しないページは何も変えない", async () => {
+    // X のページはそもそも末尾の余白を足さないため、余白を足すホストで確認する。
+    openPage("https://example.com/");
     window.__mcxAccounts = [];
     const el = document.createElement("div");
     el.style.cssText = "position: fixed; bottom: 0";

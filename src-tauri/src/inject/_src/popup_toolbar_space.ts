@@ -10,7 +10,11 @@
     return value !== "" && Number.isFinite(px) ? px : null;
   }
 
-  function reserve(toolbar: Element, height: number): () => void {
+  function reserve(
+    toolbar: Element,
+    height: number,
+    addEndSpace: boolean,
+  ): () => void {
     const style = document.createElement("style");
     style.textContent = [
       `[${MARK}="full"]{bottom:${height}px !important;max-height:calc(100% - ${height}px) !important}`,
@@ -18,7 +22,11 @@
       // transition:none は実行中のアニメーションを打ち切るため、時間を 0 にする。
       `[${MEASURING}]{transition-duration:0s !important;transition-delay:0s !important;scroll-behavior:auto !important}`,
       // 末尾の余白は疑似要素で足し、サイト自身の body の padding は上書きしない。
-      `body::after{content:"";display:block;height:${height}px}`,
+      // body が画面の高さに固定されたページでは末尾に効かず余分なスクロールだけが増えるため、
+      // 足すかどうかは呼び出し側が決める。
+      addEndSpace
+        ? `body::after{content:"";display:block;height:${height}px}`
+        : "",
       `html{scroll-padding-bottom:${height}px}`,
     ].join("\n");
     (document.head ?? document.documentElement).appendChild(style);

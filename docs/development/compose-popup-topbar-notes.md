@@ -34,7 +34,7 @@
 ## ポップアップ（投稿・アカウントセッション切り替え）
 
 - Tauri v2 の `WebviewWindow` は作成後に `data_directory` を変更できない。そのためポップアップのアカウント（セッション）切り替えは「現在ウィンドウを `close()` → 同位置・同サイズで新ウィンドウを再作成」という設計になっている。同種のセッション切り替え UI を今後作る際は必ずこの制約に当たる。
-- ツールバー高さ（40px）は inject 側の定数（`popup_toolbar.ts` の `TOOLBAR_HEIGHT`）と、コンポーズウィンドウの高さ（`compose.rs` の `COMPOSE_WINDOW_HEIGHT` = コンテンツ 540px + ツールバー 40px）の**両方にマジックナンバーとして重複**している。ツールバー高さを変更する場合は両方を同期する必要があり、キーボードショートカット追加時の複数箇所同期と同種のデグレしやすいポイント。`popup_toolbar_space.ts` は高さを定数で持たず、`window.__mcxReserveToolbarSpace(toolbar, TOOLBAR_HEIGHT)` の引数で受け取るので、重複箇所は増えていない。
+- ツールバー高さ（40px）は inject 側の定数（`popup_toolbar.ts` の `TOOLBAR_HEIGHT`）と、コンポーズウィンドウの高さ（`compose.rs` の `COMPOSE_WINDOW_HEIGHT` = コンテンツ 540px + ツールバー 40px）の**両方にマジックナンバーとして重複**している。ツールバー高さを変更する場合は両方を同期する必要があり、キーボードショートカット追加時の複数箇所同期と同種のデグレしやすいポイント。`popup_toolbar_space.ts` は高さを定数で持たず、`window.__mcxReserveToolbarSpace(toolbar, TOOLBAR_HEIGHT, addEndSpace)` の引数で受け取るので、重複箇所は増えていない。
 - ツールバーは inject スクリプト（`popup_toolbar.ts`）が DOM の下端に `position: fixed; bottom: 0; z-index: 99999` で注入する方式。これは同一 WebView 内への注入なので z-index が機能する。親子 WebView 間で z-index が機能しない（`CLAUDE.md` 記載）話とは別の話であり、混同しないこと。
 
 ### 下部バー分の領域確保（`popup_toolbar_space.ts`）
@@ -57,7 +57,7 @@
 3. 印を外して判定し直す（付いたままだと computed が持ち上げ後の値になる）。
 4. `getComputedStyle` を読んでスタイルを確定させ、スクロール位置を戻してから、測定用属性を外す。
 
-**末尾の余白**: 通常の流れの末尾がバーに隠れないよう、`body::after`（高さ 40px のブロック）と `html { scroll-padding-bottom: 40px }` を足す。サイト自身の `body` の padding は上書きしない。
+**末尾の余白**: X 以外のホストでは、通常の流れの末尾がバーに隠れないよう `body::after`（高さ 40px のブロック）を足す。サイト自身の `body` の padding は上書きしない。X（`x.com` / `twitter.com` とサブドメイン）では足さない。X は `body` がビューポート高に固定されていて余白が末尾の表示に効かず、投稿ウィンドウや設定に 40px の余分なスクロールを増やすだけだったため（実測は [inject-ipc-shortcuts-notes.md](inject-ipc-shortcuts-notes.md)）。ホストの判定は `popup_toolbar.ts` の `isXHostname` で行い、第 3 引数 `addEndSpace` で渡す（inject はファイル間で import できないため、判定を `popup_toolbar_space.ts` に複製しない）。`html { scroll-padding-bottom: 40px }` と下端固定要素の持ち上げは、どのホストでも行う。
 
 **表示領域を物理的に分ける方式（バーを別 WebView にする）を採らなかった理由**: バーの機能は X ページの React fiber（動画の情報）・IndexedDB（公式設定）・`location` を必要とするため、別 WebView からは直接使えない。加えて Linux・Android はウィンドウ／View の構成の作り替えが大きい。
 
@@ -66,7 +66,8 @@
 - `bottom` が `auto`（上端基準で下端付近に置いた部品）や、`bottom` が負の部品は持ち上げない。`offsetParent` を持つ `fixed`、Shadow DOM / iframe の中も対象外。
 - CSS ルールの追加だけ、`class` / `style` 以外の属性の変化、祖先の `class` / `style` の変化で印の無い子孫の配置が変わる場合は、他のきっかけが来るまで再判定しない。
 - `computedStyleMap()` が無い WebView では `bottom: auto` を見分けられず、下端付近の要素に `bottom` の印を付けうる（macOS / Linux では未確認）。
-- 投稿ウィンドウなど画面ぴったりのページには 40px の余分なスクロールが増える。投稿ウィンドウでは末尾まで送ると本文の先頭が固定ヘッダーの下に入る。
+- X 以外の画面ぴったりのページには 40px の余分なスクロールが増える。
+- X のページには末尾の余白を足さないため、X でも `body` が伸びる通常の流れのページ（実測では `/ja/tos`）は、末尾 40px がバーの裏に残ると考えられる（`scrollHeight` からの推定で、画面上の見え方は未確認）。
 
 ## TopBar
 

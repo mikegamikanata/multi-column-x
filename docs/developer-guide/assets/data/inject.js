@@ -732,7 +732,7 @@ Object.assign(window.MCX_DATA.catalogs, {
       {
         name: "popup_toolbar_space.ts",
         summary:
-          "ツールバーはページに重ねて描画するため、その高さ分だけページ下端を空ける。下端付近の fixed / sticky 要素に印を付けて持ち上げ、末尾に余白を足す。DOM の変化・アニメーション終了・resize で再判定する。",
+          "ツールバーはページに重ねて描画するため、その高さ分だけページ下端を空ける。下端付近の fixed / sticky 要素に印を付けて持ち上げ、X 以外のページでは末尾に余白も足す。DOM の変化・アニメーション終了・resize で再判定する。",
         enable: "ツールバーを表示したときに popup_toolbar が呼び出す",
         target: "ポップアップ / コンポーズ",
         platform: "共通",

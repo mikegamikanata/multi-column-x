@@ -36,9 +36,13 @@ function addStyleSheet(css: string): HTMLStyleElement {
   return style;
 }
 
-function showToolbar(): HTMLElement {
+function showToolbar({ addEndSpace = true } = {}): HTMLElement {
   const toolbar = addElement("position: fixed; bottom: 0; height: 40px");
-  release = window.__mcxReserveToolbarSpace?.(toolbar, TOOLBAR_HEIGHT);
+  release = window.__mcxReserveToolbarSpace?.(
+    toolbar,
+    TOOLBAR_HEIGHT,
+    addEndSpace,
+  );
   return toolbar;
 }
 
@@ -148,7 +152,7 @@ describe("inject/popup_toolbar_space のバー分の領域確保", () => {
     const toolbar = addElement("position: fixed; bottom: 0; height: 40px");
     const child = addElement("position: fixed; bottom: 0", toolbar);
 
-    release = window.__mcxReserveToolbarSpace?.(toolbar, TOOLBAR_HEIGHT);
+    release = window.__mcxReserveToolbarSpace?.(toolbar, TOOLBAR_HEIGHT, true);
     await settle();
 
     expect(getComputedStyle(toolbar).bottom).toBe("0px");
@@ -289,7 +293,7 @@ describe("inject/popup_toolbar_space のバー分の領域確保", () => {
     expect(el.scrollTop).toBe(1240);
   });
 
-  it("通常のスクロールをするページは末尾をバーより上に出せる", async () => {
+  it("X以外のページは末尾をバーより上に出せる", async () => {
     // jsdom は疑似要素を描画しないため、余白は挿入されたスタイルの内容で確認する。
     const pageSheet = addStyleSheet("body { padding-bottom: 20px; }");
 
@@ -305,6 +309,19 @@ describe("inject/popup_toolbar_space のバー分の領域確保", () => {
     );
     expect(inserted).toContain("html{scroll-padding-bottom:40px}");
     expect(getComputedStyle(document.body).paddingBottom).toBe("20px");
+  });
+
+  it("Xのページには末尾の余白を足さない", async () => {
+    const el = addElement("position: fixed; bottom: 0");
+
+    showToolbar({ addEndSpace: false });
+    await settle();
+
+    expect(document.head.textContent).not.toContain("body::after");
+    expect(document.head.textContent).toContain(
+      "html{scroll-padding-bottom:40px}",
+    );
+    expect(getComputedStyle(el).bottom).toBe("40px");
   });
 
   it("スクロールロックなどで固定表示になった html と body 自体は変えない", async () => {

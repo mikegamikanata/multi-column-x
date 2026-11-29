@@ -165,9 +165,13 @@ declare global {
     __mcxDomObserver?: McxDomObserver;
     /**
      * ツールバーの高さ分だけページ下端の領域を空ける。popup_toolbar_space.ts が公開し、
-     * 戻り値は解除関数。
+     * 戻り値は解除関数。addEndSpace は、ページの末尾にも同じ高さの余白を足すかどうか。
      */
-    __mcxReserveToolbarSpace?: (toolbar: Element, height: number) => () => void;
+    __mcxReserveToolbarSpace?: (
+      toolbar: Element,
+      height: number,
+      addEndSpace: boolean,
+    ) => () => void;
     __mcxLang?: string;
     __mcxI18n?: McxI18n;
   }
