@@ -567,6 +567,13 @@ Object.assign(window.MCX_DATA.catalogs, {
         files: [ANDROID_DIR + "SwipeGestureResolver.kt"],
       },
       {
+        name: "ColumnTouchResolver.kt",
+        role: "指で操作されたカラムを選択中にする通知の判定（端の領域は指を離すまで保留、2 本目の指は無視）",
+        caller: "MainActivity のカラム WebView の OnTouchListener",
+        kind: "状態",
+        files: [ANDROID_DIR + "ColumnTouchResolver.kt"],
+      },
+      {
         name: "FileChooserUtils.kt",
         role: "accept 属性の MIME 正規化、選択結果 URI の解決、コールバック保持",
         caller: "MainActivity.onShowFileChooser / fileChooserLauncher",
@@ -871,6 +878,12 @@ Object.assign(window.MCX_DATA.catalogs, {
         summary:
           "メディアのポップアップ要求（label, url）を通知。Rust が URL を再検証して開く",
         caller: "MediaPopupBridge",
+      },
+      {
+        name: "onColumnTouched",
+        summary:
+          "指で操作されたカラム（label）を通知。Rust がカラム ID を取り出して mobile-column-touched を emit",
+        caller: "MainActivity のカラム WebView の OnTouchListener",
       },
       {
         name: "onSwipeNavigate",

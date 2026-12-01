@@ -837,7 +837,7 @@ Object.assign(window.MCX_DATA.catalogs, {
         summary: "mobile のアクティブカラム管理・スワイプナビ・起動時復元。",
         area: "カラム",
         detail:
-          "<p><code>setActiveColumn</code> は Cookie 切替 → hide 分 → show 分（アクティブを最後）の順に resize。世代番号で古い呼び出しを打ち切る。アクティブ ID は localStorage に保存しバックグラウンド復帰に備える。</p>",
+          '<p><code>setActiveColumn</code> は Cookie 切替 → hide 分 → show 分（アクティブを最後）の順に resize。世代番号で古い呼び出しを打ち切る。アクティブ ID は localStorage に保存しバックグラウンド復帰に備える。指で操作されたカラム（<code>mobile-column-touched</code>）は表示窓を保ったまま選択中にする。画面サイズの変化やダイアログを閉じた後の配置し直しは <code>keepWindow: "sameCount"</code> で、表示列数が変わらない限り表示中の組を保つ。</p>',
         files: ["src/hooks/useMobileColumns.ts"],
       },
       {
@@ -1284,6 +1284,13 @@ Object.assign(window.MCX_DATA.catalogs, {
         source: "Android (JNI)",
         summary: "最前面ポップアップを閉じる。",
         files: ["src/constants/ipc.ts"],
+      },
+      {
+        name: "mobile-column-touched",
+        source: "Android (JNI)",
+        summary:
+          "指で操作されたカラムを選択中にする（表示中のカラムの組は変えない）。",
+        files: ["src/hooks/useMobileColumns.ts"],
       },
       {
         name: "mobile-swipe-navigate / mobile-swipe-progress / mobile-swipe-double-tap",

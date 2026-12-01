@@ -24,6 +24,14 @@ fn webview_label(column_id: &str) -> String {
     format!("{}{}", labels::COLUMN_PREFIX, column_id)
 }
 
+/// カラム WebView のラベルからカラム ID を取り出す。カラムのラベルでなければ None。
+#[cfg(any(target_os = "android", test))]
+pub(crate) fn column_id_from_label(label: &str) -> Option<&str> {
+    label
+        .strip_prefix(labels::COLUMN_PREFIX)
+        .filter(|id| !id.is_empty())
+}
+
 /// 追加時に「最新」タブ指定が記録された検索カラムの URL に付ける X の検索 URL パラメータ。
 const SEARCH_LIVE_TAB_PARAM: &str = "f=live";
 
@@ -1063,6 +1071,24 @@ mod tests {
     #[test]
     fn webview_label_uses_column_prefix() {
         assert_eq!(webview_label("abc"), "column-abc");
+    }
+
+    #[test]
+    fn カラムのラベルからカラムidを取り出す() {
+        assert_eq!(column_id_from_label("column-abc-123"), Some("abc-123"));
+    }
+
+    #[test]
+    fn カラム以外のラベルからはカラムidを取り出さない() {
+        assert_eq!(column_id_from_label("popup-abc"), None);
+        assert_eq!(column_id_from_label("main"), None);
+        assert_eq!(column_id_from_label("abc"), None);
+    }
+
+    #[test]
+    fn id部分が空のラベルからはカラムidを取り出さない() {
+        assert_eq!(column_id_from_label("column-"), None);
+        assert_eq!(column_id_from_label(""), None);
     }
 
     #[test]
