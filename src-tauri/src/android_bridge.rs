@@ -686,6 +686,36 @@ pub unsafe extern "C" fn Java_com_natsuyasai_multicolumnx_AppBridge_onSwipeDoubl
     }
 }
 
+/// AppBridge.onColumnTouched(label) から呼ばれる JNI エントリポイント。
+/// カラム WebView が指で操作されたことを、カラム ID を添えて React 側へ伝える。
+#[cfg(target_os = "android")]
+#[no_mangle]
+pub unsafe extern "C" fn Java_com_natsuyasai_multicolumnx_AppBridge_onColumnTouched<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    label: jni::objects::JString<'local>,
+) {
+    use tauri::Emitter;
+    let label: String = match env.get_string(&label) {
+        Ok(s) => s.into(),
+        Err(e) => {
+            eprintln!("[AppBridge.onColumnTouched] get_string: {e}");
+            return;
+        }
+    };
+    let Some(column_id) = crate::commands::webview::column_id_from_label(&label) else {
+        eprintln!("[AppBridge.onColumnTouched] not a column label: {label}");
+        return;
+    };
+    let guard = TAURI_APP.lock().expect("TAURI_APP mutex poisoned");
+    if let Some(app) = guard.as_ref() {
+        let _ = app.emit(
+            crate::ipc_constants::events::MOBILE_COLUMN_TOUCHED,
+            column_id.to_string(),
+        );
+    }
+}
+
 /// MainActivity.setAccountCookies を呼び出して CookieManager を指定アカウントに切り替える。
 /// showColumnWebView とは独立しているため、WebView の表示状態に影響しない。
 pub fn set_account_cookies(account_id: &str) -> Result<(), String> {
