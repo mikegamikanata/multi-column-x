@@ -9,6 +9,7 @@ Android 対応（アカウント追加、モバイルタブバー、APK 自己�
 - `src-tauri/gen/android/app/src/main/java/com/natsuyasai/multicolumnx/MainActivity.kt` / `MainPageBack.kt` — 端末の戻る操作
 - `src-tauri/gen/android/app/src/main/java/com/natsuyasai/multicolumnx/BackupFileSelector.kt` / `MultiColumnXBackupAgent.kt` — 端末引き継ぎ（Auto Backup）対応
 - `MediaPopupBridge.kt` / `MediaPopupFlagSync.kt` / `MainActivity.kt`、`src-tauri/src/android_bridge.rs`、`src-tauri/src/commands/webview/popup.rs`、`src/services/mediaPopup.ts`、`src-tauri/src/inject/_src/image_popup.ts` / `video_long_press_menu.ts` — メディアのポップアップ（複数カラム表示時）
+- `ColumnTouchResolver.kt` / `MainActivity.kt` / `AppBridge.kt`、`src-tauri/src/android_bridge.rs`、`src/hooks/useMobileColumns.ts` — 指で操作したカラムを選択中にする
 
 ## Android の単体テスト実行
 
@@ -217,6 +218,19 @@ Android では、画像・動画のポップアップ表示（全画面）を**�
 
 - エミュレータ（タブレット AVD、幅 600dp 以上）で 2 列表示 → タイムラインの画像・動画をタップ → 全画面ポップアップが開く → 戻る → 回転（1 列）でカラム内表示に戻ることを確認する。X への外部影響のある操作はしない。
 - **リリースビルド（R8）で `setMediaPopupActive` が呼べること**を必ず確認する。
+
+## 指で操作したカラムを選択中にする
+
+複数カラム表示中は、指で操作したカラムをそのまま選択中カラムにする（タブバーの選択表示・戻る操作の対象・スワイプやダブルタップの起点が追従する）。表示中のカラムの組は変えない。
+
+経路: カラム WebView の `OnTouchListener`（`MainActivity.attachColumnTouchListener`）→ 判定 `ColumnTouchResolver` → `AppBridge.onColumnTouched(label)` → JNI（`android_bridge.rs`。ラベル `column-<カラムID>` からカラム ID を取り出す）→ event `mobile-column-touched`（payload はカラム ID）→ `useMobileColumns` が検証して `setActiveColumn(id, { keepWindow: true })`。Tauri コマンドは増えないので ACL の変更はなく、Rust から呼ぶ `MainActivity` のメソッドも増えないので ProGuard keep ルールの変更も不要（`AppBridge` の `external fun` は native メソッドの keep ルールで保護される）。
+
+- **リスナーは常に `false` を返す**。`true` を返すとスクロール・タップ・長押しが WebView に届かなくなる。
+- **Kotlin はタッチ時に `activeColumnWebViewId` を書き換えない**。選択中カラムの正は React で、React はダイアログ表示中・非表示カラム・削除済みカラムの通知を無視する。Kotlin 側で先に書き換えると、無視された場合に戻る操作の対象などがずれる。切り替わった場合は `setActiveColumn` がアクティブを最後に `showColumnWebView` するので、そこで更新される。
+- **画面の左右端（システムのジェスチャー領域。`WindowInsetsCompat.Type.systemGestures()` の left / right）で始まった操作は、指を離した時点（ACTION_UP）で通知する**。端からの操作は端末の戻るジェスチャーになりうる。指を置いた時点で切り替えると、戻る操作の対象が直前に触れた端のカラムに変わってしまう。戻るジェスチャーとして扱われた操作は ACTION_CANCEL になるので通知しない。端以外は指を置いた時点（ACTION_DOWN）で通知する。
+- **2 本目の指は判定に使わない**。2 本目の指は別の View に ACTION_DOWN として届くため、`ColumnTouchResolver`（全カラムで 1 インスタンス）が操作中のカラム（owner）を保持し、離すか取り消されるまで他のカラムを無視する。カラム削除時は `forget` で状態を捨てる。
+- **配置し直しは `keepWindow: "sameCount"`**。指で右側のカラムを選んだ後に、アクティブ位置を基準に配置し直すと表示中のカラムの組がずれる。そのためリサイズ・ダイアログを閉じる・UI 倍率変更で通る `recalculateAllBounds` の mobile 分岐は、表示列数が変わらない限り現在の組を保つ（列数が変わる場合は従来どおりアクティブ基準）。
+- 起動時・全再構築（`restoreMobileColumns`）の途中で通知が来た場合は、その選択で配置し直して復元を打ち切る（元の対象で上書きしない）。
 
 ## デバッグビルドでは検出できない不具合
 

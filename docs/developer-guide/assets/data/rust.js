@@ -272,7 +272,7 @@ Object.assign(window.MCX_DATA.flows, {
       {
         from: "kt",
         to: "br",
-        label: "JNI コールバック（スワイプ・ポップアップ閉じる等）",
+        label: "JNI コールバック（スワイプ・カラム操作・ポップアップ閉じる等）",
         kind: "event",
         detail:
           "<p>Kotlin → Rust のコールバックは保持済みの AppHandle で <code>emit</code>（<code>mobile-swipe-navigate</code> など）に変換され、React が listen する。</p>",
@@ -895,6 +895,14 @@ Object.assign(window.MCX_DATA.catalogs, {
         source: "android_bridge.rs（JNI）",
         listener: "React",
         detail: "<p>戻るボタン等で Kotlin から通知される。</p>",
+        files: ["src-tauri/src/android_bridge.rs"],
+      },
+      {
+        name: "mobile-column-touched",
+        summary: "指で操作されたカラム（Android）",
+        source: "android_bridge.rs（JNI）",
+        listener: "React",
+        detail: "<p>payload はカラム ID（ラベルの column- を除いた値）。</p>",
         files: ["src-tauri/src/android_bridge.rs"],
       },
       {
