@@ -119,6 +119,15 @@ object AppBridge {
   external fun onSwipeDoubleTap()
 
   /**
+   * カラム WebView が指で操作され、選択中カラムを切り替えるべきと判定したとき
+   * （[ColumnTouchResolver]）に呼ぶ。label はカラムのラベル（column-<カラムID>）。
+   * Rust 側はカラム ID を取り出して mobile-column-touched イベントを React へ emit する。
+   * 切り替えるかどうかの最終判断は React が行う。
+   */
+  @JvmStatic
+  external fun onColumnTouched(label: String)
+
+  /**
    * バックアップの SAF 入出力（MainActivity.startBackupExport / startBackupImport）の完了を
    * Rust 側へ通知する。status は saved / picked / cancelled / tooLarge / error。
    * detail は error のときの原因（それ以外は空文字列）。

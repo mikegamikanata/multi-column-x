@@ -1,5 +1,6 @@
 package com.natsuyasai.multicolumnx
 
+import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Intent
@@ -9,6 +10,7 @@ import android.os.Bundle
 import android.os.Message
 import android.provider.Settings
 import android.util.Log
+import android.view.MotionEvent
 import android.view.View
 import android.webkit.CookieManager
 import android.webkit.MimeTypeMap
@@ -68,6 +70,9 @@ class MainActivity : TauriActivity() {
   // スワイプバーのネイティブオーバーレイ。初回 setSwipeBarOverlay 呼び出し時に生成する。
   // UI スレッドからのみアクセスする。
   private var swipeBarOverlay: SwipeBarOverlayView? = null
+
+  // 指で操作されたカラムを選択中にするかの判定（全カラムで共有）。UI スレッドからのみアクセスする。
+  private val columnTouchResolver = ColumnTouchResolver()
 
   // saveDownloadedVideo の保存要求を要求順に 1 件ずつ SAF 保存ダイアログへ流すキュー。
   // HLS の動画は映像と音声の要求が続けて届くため、1 件だけ保持すると後の要求が前を上書きしてしまう。
@@ -733,6 +738,7 @@ class MainActivity : TauriActivity() {
       contentRoot.addView(webView, params)
       restoreOverlayOrder()
       columnWebViews[id] = webView
+      attachColumnTouchListener(id, webView)
       // 最初の文書ロードに現在の複数カラム表示フラグを載せる（loadUrl より前に登録する）。
       mediaPopupFlagSync.registerColumn(id)
 
@@ -740,9 +746,56 @@ class MainActivity : TauriActivity() {
     }
   }
 
+  // カラム WebView への指の操作を観測して、操作されたカラムを Rust へ通知する。
+  // スクロール・タップ・長押しは WebView が処理するため、リスナーは常に false を返す。
+  // id はカラムのラベル（column-<カラムID>）で、activeColumnWebViewId と同じ形式。
+  // activeColumnWebViewId はここでは書き換えない（選択中カラムを決めるのは React で、
+  // 切り替わった場合は showColumnWebView で更新される）。
+  @SuppressLint("ClickableViewAccessibility")
+  private fun attachColumnTouchListener(
+    id: String,
+    webView: WebView,
+  ) {
+    webView.setOnTouchListener { view, event ->
+      val touched =
+        when (event.actionMasked) {
+          MotionEvent.ACTION_DOWN -> onColumnTouchDown(id, view, event.x)
+          MotionEvent.ACTION_UP -> columnTouchResolver.onUp(id)
+          MotionEvent.ACTION_CANCEL -> {
+            columnTouchResolver.onCancel(id)
+            null
+          }
+          else -> null
+        }
+      touched?.let { AppBridge.onColumnTouched(it) }
+      false
+    }
+  }
+
+  private fun onColumnTouchDown(
+    id: String,
+    view: View,
+    xInView: Float,
+  ): String? {
+    val location = IntArray(2)
+    view.getLocationInWindow(location)
+    // 端の領域はシステムのジェスチャー領域（戻るジェスチャーが始まる画面の左右端）。
+    val gestures =
+      ViewCompat.getRootWindowInsets(view)?.getInsets(WindowInsetsCompat.Type.systemGestures())
+    return columnTouchResolver.onDown(
+      columnId = id,
+      activeColumnId = activeColumnWebViewId,
+      xInWindow = location[0] + xInView,
+      windowWidth = window.decorView.width,
+      leftEdgePx = gestures?.left ?: 0,
+      rightEdgePx = gestures?.right ?: 0,
+    )
+  }
+
   // カラム WebView を削除する。
   fun removeColumnWebView(id: String) {
     runOnUiThreadSync {
+      columnTouchResolver.forget(id)
       mediaPopupFlagSync.unregisterColumn(id)
       columnWebViews[id]?.let { wv ->
         contentRoot.removeView(wv)
