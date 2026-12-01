@@ -1018,6 +1018,93 @@ describe("useMobileColumns（複数カラム表示での表示位置の維持）
     expect(byId["col-b"]).toEqual(before["col-b"]);
     expect(order[order.length - 1]).toBe("col-b");
   });
+
+  /** 3カラムを2列表示し、右側の B を選択した状態にする */
+  async function selectRightColumnOfThree() {
+    useAppStore.setState({ columns: [colA, colB, colC] });
+    const rendered = setup();
+    await show(rendered.result, "col-a");
+    await act(async () => {
+      await rendered.result.current.selectColumn("col-b");
+    });
+    mockInvoke.mockClear();
+    return rendered;
+  }
+
+  it("右側のカラムを選択した後に配置し直しても表示中のカラムの組は変わらない", async () => {
+    const originalWidth = window.innerWidth;
+    const { result } = await selectRightColumnOfThree();
+    try {
+      // 表示列数（2列）は変わらないまま画面サイズだけ変える
+      Object.defineProperty(window, "innerWidth", {
+        configurable: true,
+        value: 800,
+      });
+      await act(async () => {
+        await result.current.setActiveColumn("col-b", {
+          keepWindow: "sameCount",
+        });
+      });
+
+      const { byId } = lastBounds();
+      expect(visibleIds()).toEqual(["col-a", "col-b"]);
+      expect(byId["col-a"].x).toBe(0);
+      expect(byId["col-b"].x).toBe(400);
+    } finally {
+      Object.defineProperty(window, "innerWidth", {
+        configurable: true,
+        value: originalWidth,
+      });
+    }
+  });
+
+  it("ダイアログを閉じた後の配置し直しでも表示中のカラムの組は変わらない", async () => {
+    const { result } = await selectRightColumnOfThree();
+    // ダイアログ表示中は全カラムを画面外へ退避する
+    for (const [columnId, b] of Object.entries(
+      mobileLayoutForViewport(useAppStore.getState().columns, null),
+    )) {
+      await invoke(IPC_COMMANDS.RESIZE_COLUMN_WEBVIEW, {
+        bounds: { columnId, ...b },
+      });
+    }
+    expect(visibleIds()).toEqual([]);
+    mockInvoke.mockClear();
+
+    await act(async () => {
+      await result.current.setActiveColumn("col-b", {
+        keepWindow: "sameCount",
+      });
+    });
+
+    const { byId } = lastBounds();
+    expect(visibleIds()).toEqual(["col-a", "col-b"]);
+    expect(byId["col-a"].x).toBe(0);
+    expect(byId["col-b"].x).toBeGreaterThan(0);
+  });
+
+  it("配置し直しで表示列数が変わる場合はアクティブカラム基準で表示位置が決まる", async () => {
+    const { result } = setup();
+    await show(result, "col-a");
+    await act(async () => {
+      await result.current.selectColumn("col-b");
+    });
+    useAppStore.setState({
+      globalSettings: {
+        ...useAppStore.getState().globalSettings,
+        mobileColumnCount: 3,
+      },
+    });
+    mockInvoke.mockClear();
+
+    await act(async () => {
+      await result.current.setActiveColumn("col-b", {
+        keepWindow: "sameCount",
+      });
+    });
+
+    expect(visibleIds()).toEqual(["col-b", "col-c", "col-d"]);
+  });
 });
 
 describe("useMobileColumns（複数カラム表示フラグのネイティブ同期）", () => {

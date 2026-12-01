@@ -30,7 +30,7 @@ interface DesktopColumnsArgs {
   activeColumnId: string | null;
   setActiveColumn: (
     id: string,
-    options?: { keepWindow?: boolean },
+    options?: { keepWindow?: boolean | "sameCount" },
   ) => Promise<void>;
 }
 
@@ -113,7 +113,8 @@ export function useDesktopColumns({
     const { isMobile } = useAppStore.getState();
     if (isMobile) {
       if (activeColumnId) {
-        await setActiveColumn(activeColumnId);
+        // 表示列数が変わらない限り、表示中のカラムの組を保ったまま配置し直す
+        await setActiveColumn(activeColumnId, { keepWindow: "sameCount" });
       }
       return;
     }

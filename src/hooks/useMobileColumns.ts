@@ -53,6 +53,11 @@ export function mobileLayoutForViewport(
   });
 }
 
+/** レイアウト結果のうち画面内に表示されるカラム数 */
+function countShown(layout: Record<string, ColumnBounds>): number {
+  return Object.values(layout).filter((b) => b.x >= 0).length;
+}
+
 export function useMobileColumns(
   dialogOpenRef: React.RefObject<boolean>,
   // カラム WebView の再構築関数への参照。useColumns 内で後から定義されるため ref で受け取る。
@@ -70,14 +75,17 @@ export function useMobileColumns(
   const generationRef = useRef(0);
   // 複数列表示で現在の窓の先頭カラム ID。タブ選択・スワイプで窓を動かさないために保持する。
   const windowStartIdRef = useRef<string | null>(null);
+  // 直近のレイアウトで表示したカラム数。配置し直しで窓を保てるかの判定に使う。
+  const shownCountRef = useRef(0);
   // selectColumn が最新のアクティブカラムを参照するための ref（state の反映待ちを避ける）
   const activeColumnIdRef = useRef<string | null>(null);
   useEffect(() => {
     activeColumnIdRef.current = activeColumnId;
   }, [activeColumnId]);
 
+  // keepWindow: true は表示窓を維持する。"sameCount" は表示列数が変わらないときだけ維持する。
   const setActiveColumn = useCallback(
-    async (id: string, options?: { keepWindow?: boolean }) => {
+    async (id: string, options?: { keepWindow?: boolean | "sameCount" }) => {
       const generation = ++generationRef.current;
       const isStale = () => generation !== generationRef.current;
 
@@ -103,12 +111,19 @@ export function useMobileColumns(
       // この呼び出しの表示位置更新はもう不要（新しい呼び出しに委ねる）。
       if (isStale()) return;
 
-      const layout = mobileLayoutForViewport(
+      let layout = mobileLayoutForViewport(
         currentColumns,
         id,
         options?.keepWindow ? windowStartIdRef.current : null,
       );
+      if (
+        options?.keepWindow === "sameCount" &&
+        countShown(layout) !== shownCountRef.current
+      ) {
+        layout = mobileLayoutForViewport(currentColumns, id, null);
+      }
       windowStartIdRef.current = mobileWindowStartId(layout);
+      shownCountRef.current = countShown(layout);
       // 実効列数（レイアウト結果）から導いた複数カラム表示フラグをネイティブへ同期する。
       // デスクトップでは呼ばない。値が変わったときだけ送られる。
       if (isMobile) {
@@ -164,6 +179,7 @@ export function useMobileColumns(
         targetColumn?.id ?? null,
       );
       windowStartIdRef.current = mobileWindowStartId(layout);
+      shownCountRef.current = countShown(layout);
       // カラム作成前にネイティブの複数カラム表示フラグを確定させる
       // （新規カラムが正しい初期値を受け取れるようにする）。
       void syncMobileMediaPopupActive(isMultiColumnLayout(layout)).catch(
