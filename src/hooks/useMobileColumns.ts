@@ -180,6 +180,18 @@ export function useMobileColumns(
       );
       windowStartIdRef.current = mobileWindowStartId(layout);
       shownCountRef.current = countShown(layout);
+      // 復元中に届く指の操作の通知を受けられるよう、作成前に選択中カラムを確定させる。
+      activeColumnIdRef.current = targetColumn?.id ?? null;
+      const generation = generationRef.current;
+      // 復元中に選択が切り替わっていたら、その選択で配置し直して復元を打ち切る。
+      const handOverIfSwitched = async () => {
+        if (generationRef.current === generation) return false;
+        const switchedId = activeColumnIdRef.current;
+        if (switchedId) {
+          await setActiveColumn(switchedId, { keepWindow: true });
+        }
+        return true;
+      };
       // カラム作成前にネイティブの複数カラム表示フラグを確定させる
       // （新規カラムが正しい初期値を受け取れるようにする）。
       void syncMobileMediaPopupActive(isMultiColumnLayout(layout)).catch(
@@ -202,6 +214,7 @@ export function useMobileColumns(
           ).catch(logError("restoreMobileColumns:createColumnWebview"));
         }),
       );
+      if (await handOverIfSwitched()) return;
       if (targetColumn) {
         // activeColumnId を保存（バックグラウンド復帰後の復元用）
         setActiveColumnIdState(targetColumn.id);
@@ -221,13 +234,14 @@ export function useMobileColumns(
             a.id === targetColumn.id ? 1 : b.id === targetColumn.id ? -1 : 0,
           );
         for (const col of shown) {
+          if (await handOverIfSwitched()) return;
           await resizeColumnWebview(col.id, layout[col.id]).catch(
             logError("restoreMobileColumns:resizeColumnWebview"),
           );
         }
       }
     },
-    [],
+    [setActiveColumn],
   );
 
   // 前後カラムへの切替（ネイティブジェスチャー経路・タブバーフリック経路の両方から呼ぶ）
@@ -292,6 +306,37 @@ export function useMobileColumns(
       recreateColumnWebviewRef?.current ?? undefined,
     );
   }, [activeColumnId, recreateColumnWebviewRef]);
+
+  // 指で操作されたカラムを選択中にする。表示中のカラムだけを対象にし、表示の組は変えない。
+  const handleColumnTouched = useCallback(
+    (columnId: string) => {
+      if (dialogOpenRef.current) return;
+      if (columnId === activeColumnIdRef.current) return;
+      const { columns: cols } = useAppStore.getState();
+      const current = mobileLayoutForViewport(
+        cols,
+        activeColumnIdRef.current,
+        windowStartIdRef.current,
+      );
+      // 非表示・削除済み・不明なカラムは無視する
+      if ((current[columnId]?.x ?? -1) < 0) return;
+      void setActiveColumn(columnId, { keepWindow: true });
+    },
+    [dialogOpenRef, setActiveColumn],
+  );
+
+  useEffect(() => {
+    if (!isMobile) return;
+    const unlistenTouched = listen<string>(
+      IPC_EVENTS.MOBILE_COLUMN_TOUCHED,
+      (e) => {
+        handleColumnTouched(e.payload);
+      },
+    );
+    return () => {
+      unlistenTouched.then((fn) => fn());
+    };
+  }, [isMobile, handleColumnTouched]);
 
   // ネイティブオーバーレイ（Android スワイプバー）からのジェスチャー通知を受信する。
   // desktop では Rust 側がこれらのイベントを emit しないため、isMobile のときのみ購読する。
