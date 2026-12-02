@@ -790,8 +790,6 @@ describe("inject/auto_reload の新着判定（見たことのある最新との
       section.appendChild(buildNotificationArticle("2026-09-19T00:45:55Z"));
 
       reloadOnNormalTab();
-      // 通知ページはスクロール往復で更新するため、先頭へ戻したあとに監視が始まる
-      await vi.advanceTimersByTimeAsync(ROUNDTRIP_WAIT_MS);
       section.appendChild(buildNotificationArticle("2026-09-19T01:00:00Z"));
       await vi.runAllTimersAsync();
 
@@ -804,8 +802,6 @@ describe("inject/auto_reload の新着判定（見たことのある最新との
       section.appendChild(buildNotificationArticle("2026-09-19T00:45:55Z"));
 
       reloadOnNormalTab();
-      // 通知ページはスクロール往復で更新するため、先頭へ戻したあとに監視が始まる
-      await vi.advanceTimersByTimeAsync(ROUNDTRIP_WAIT_MS);
       // status リンクを持たない通知（いいね通知）
       const likeNotification = buildNotificationArticle("2026-09-19T01:00:00Z");
       section.appendChild(likeNotification);
@@ -821,8 +817,6 @@ describe("inject/auto_reload の新着判定（見たことのある最新との
       section.appendChild(buildNotificationArticle("2026-09-19T00:45:55Z"));
 
       reloadOnNormalTab();
-      // 通知ページはスクロール往復で更新するため、先頭へ戻したあとに監視が始まる
-      await vi.advanceTimersByTimeAsync(ROUNDTRIP_WAIT_MS);
       section.appendChild(buildNotificationArticle("2026-09-18T23:00:00Z"));
       await vi.runAllTimersAsync();
 
@@ -835,8 +829,6 @@ describe("inject/auto_reload の新着判定（見たことのある最新との
       section.appendChild(buildNotificationArticle("2026-09-19T00:45:55Z"));
 
       reloadOnNormalTab();
-      // 通知ページはスクロール往復で更新するため、先頭へ戻したあとに監視が始まる
-      await vi.advanceTimersByTimeAsync(ROUNDTRIP_WAIT_MS);
       section.appendChild(buildNotificationArticle(null));
       section.appendChild(buildNotificationArticle("不正な日時"));
       await expect(vi.runAllTimersAsync()).resolves.not.toThrow();
@@ -867,6 +859,44 @@ function restoreScrollTopRecorder(): void {
     writable: true,
     configurable: true,
   });
+}
+
+/** document の表示状態（visibilityState / hidden）を差し替える。afterEach で restoreDocumentVisibility を呼ぶこと。 */
+function setDocumentVisibility(state: "visible" | "hidden"): void {
+  Object.defineProperty(document, "visibilityState", {
+    configurable: true,
+    get: () => state,
+  });
+  Object.defineProperty(document, "hidden", {
+    configurable: true,
+    get: () => state === "hidden",
+  });
+}
+
+function restoreDocumentVisibility(): void {
+  for (const key of ["visibilityState", "hidden"]) {
+    delete (document as unknown as Record<string, unknown>)[key];
+  }
+}
+
+const visibilityChangeListeners: EventListener[] = [];
+
+/** visibilitychange が発火した時点の表示状態を順に記録する。afterEach で removeVisibilityChangeListeners を呼ぶこと。 */
+function recordVisibilityChanges(onChange?: () => void): string[] {
+  const states: string[] = [];
+  const listener: EventListener = () => {
+    states.push(document.visibilityState);
+    onChange?.();
+  };
+  document.addEventListener("visibilitychange", listener);
+  visibilityChangeListeners.push(listener);
+  return states;
+}
+
+function removeVisibilityChangeListeners(): void {
+  for (const listener of visibilityChangeListeners.splice(0)) {
+    document.removeEventListener("visibilitychange", listener);
+  }
 }
 
 /** スクロール往復の待ち時間（ms）。 */
@@ -915,6 +945,8 @@ async function setUpAutoReloadPage(): Promise<void> {
 // 各テストが読み込んだモジュールの常時監視を、テストの終了時に解除する。
 afterEach(() => {
   window.__multiColumnX?.disposeAutoReloadWatchers?.();
+  restoreDocumentVisibility();
+  removeVisibilityChangeListeners();
 });
 
 /** スクロール位置を変え、scroll イベントで通知する（実環境では位置が変われば scroll イベントが出る）。 */
@@ -1249,47 +1281,150 @@ describe("inject/auto_reload 通知ページの更新", () => {
     history.replaceState({}, "", "/");
   });
 
-  it("背の高いビューポートでは高さに比例した距離まで下へスクロールしてから先頭へ戻る", async () => {
-    setViewportHeight(1424);
-    addSection();
+  describe("表示状態の切り替えによる更新", () => {
+    /** 更新の前後と途中で数える、画面（body 配下と html 直下）の要素数。 */
+    function countPageElements(): [number, number] {
+      return [
+        document.body.querySelectorAll("*").length,
+        document.documentElement.children.length,
+      ];
+    }
 
-    triggerReload();
-    await vi.advanceTimersByTimeAsync(ROUNDTRIP_WAIT_MS);
+    for (const viewportHeight of [300, 1424]) {
+      it(`ビューポートの高さが${viewportHeight}pxでも、通知ページの更新ではスクロールしない`, async () => {
+        setViewportHeight(viewportHeight);
+        setDocumentVisibility("visible");
+        addSection();
 
-    expect(Math.max(...scrollWrites)).toBeGreaterThanOrEqual(712);
-    expect(scrollWrites[scrollWrites.length - 1]).toBe(0);
-  });
+        triggerReload();
+        await vi.advanceTimersByTimeAsync(5000);
 
-  it("低いビューポートでは最小距離まで下へスクロールする", async () => {
-    setViewportHeight(300);
-    addSection();
+        expect(scrollWrites).toEqual([]);
+        expect(scrollingElementStub.scrollTop).toBe(0);
+      });
+    }
 
-    triggerReload();
-    await vi.advanceTimersByTimeAsync(ROUNDTRIP_WAIT_MS);
+    const NOTIFICATION_PATHS = [
+      ["通知（すべて）", "/notifications"],
+      ["通知（@ポスト）", "/notifications/mentions"],
+    ] as const;
 
-    expect(scrollWrites).toEqual([250, 0]);
-  });
+    for (const [label, path] of NOTIFICATION_PATHS) {
+      it(`通知ページの更新ではスクロールせずに取得を促す（${label}）`, async () => {
+        history.replaceState({}, "", path);
+        setDocumentVisibility("visible");
+        const states = recordVisibilityChanges();
+        addSection();
 
-  const NOTIFICATION_PATHS = [
-    ["すべて", "/notifications"],
-    ["メンション", "/notifications/mentions"],
-  ] as const;
+        triggerReload();
+        await vi.advanceTimersByTimeAsync(5000);
 
-  for (const [label, path] of NOTIFICATION_PATHS) {
-    it(`「${label}」の通知ページで自動更新が動くとスクロール往復が行われる`, async () => {
-      history.replaceState({}, "", path);
+        expect(scrollWrites).toEqual([]);
+        expect(scrollingElementStub.scrollTop).toBe(0);
+        expect(states).toEqual(["hidden", "visible"]);
+      });
+    }
+
+    it("通知ページの更新の合図は window のリスナーにも届く", () => {
+      setDocumentVisibility("visible");
+      const received: string[] = [];
+      const listener = (): void => {
+        received.push(document.visibilityState);
+      };
+      window.addEventListener("visibilitychange", listener);
+      addSection();
+
+      try {
+        triggerReload();
+      } finally {
+        window.removeEventListener("visibilitychange", listener);
+      }
+
+      expect(received).toEqual(["hidden", "visible"]);
+    });
+
+    it("通知ページの更新後は差し替えた表示状態が元に戻る", () => {
+      const before = {
+        visibilityState: document.visibilityState,
+        hidden: document.hidden,
+      };
       addSection();
 
       triggerReload();
-      expect(scrollingElementStub.scrollTop).toBeGreaterThanOrEqual(
-        ROUNDTRIP_MIN_DISTANCE_PX,
-      );
 
-      await vi.advanceTimersByTimeAsync(ROUNDTRIP_WAIT_MS);
-      expect(scrollWrites).toEqual([ROUNDTRIP_MIN_DISTANCE_PX, 0]);
-      expect(scrollingElementStub.scrollTop).toBe(0);
+      expect(
+        Object.getOwnPropertyDescriptor(document, "visibilityState"),
+      ).toBeUndefined();
+      expect(
+        Object.getOwnPropertyDescriptor(document, "hidden"),
+      ).toBeUndefined();
+      expect(document.visibilityState).toBe(before.visibilityState);
+      expect(document.hidden).toBe(before.hidden);
     });
-  }
+
+    it("通知ページの更新後は、もとから差し替えられていた表示状態もそのまま残る", () => {
+      setDocumentVisibility("visible");
+      const original = {
+        visibilityState: Object.getOwnPropertyDescriptor(
+          document,
+          "visibilityState",
+        ),
+        hidden: Object.getOwnPropertyDescriptor(document, "hidden"),
+      };
+      addSection();
+
+      triggerReload();
+
+      expect(
+        Object.getOwnPropertyDescriptor(document, "visibilityState"),
+      ).toEqual(original.visibilityState);
+      expect(Object.getOwnPropertyDescriptor(document, "hidden")).toEqual(
+        original.hidden,
+      );
+      expect(document.visibilityState).toBe("visible");
+    });
+
+    it("ページが実際に非表示のときの通知の更新後は非表示として伝わる", () => {
+      setDocumentVisibility("hidden");
+      const states = recordVisibilityChanges();
+      addSection();
+
+      triggerReload();
+
+      expect(states[states.length - 1]).toBe("hidden");
+      expect(document.visibilityState).toBe("hidden");
+    });
+
+    it("通知ページの更新が失敗しても差し替えた表示状態が元に戻る", () => {
+      addSection();
+      vi.spyOn(document, "dispatchEvent").mockImplementation(() => {
+        throw new Error("発火に失敗");
+      });
+
+      expect(() => triggerReload()).not.toThrow();
+
+      expect(
+        Object.getOwnPropertyDescriptor(document, "visibilityState"),
+      ).toBeUndefined();
+      expect(
+        Object.getOwnPropertyDescriptor(document, "hidden"),
+      ).toBeUndefined();
+    });
+
+    it("更新のために操作を遮る要素を画面に加えない（通知）", () => {
+      setDocumentVisibility("visible");
+      addSection();
+      const before = countPageElements();
+      const during: [number, number][] = [];
+      recordVisibilityChanges(() => during.push(countPageElements()));
+
+      triggerReload();
+
+      expect(during).toHaveLength(2);
+      for (const counts of during) expect(counts).toEqual(before);
+      expect(countPageElements()).toEqual(before);
+    });
+  });
 
   it("通知ページの自動更新ではタブはクリックされない", async () => {
     const anchorTab = document.createElement("a");
@@ -1304,7 +1439,7 @@ describe("inject/auto_reload 通知ページの更新", () => {
     addSection();
 
     triggerReload();
-    await vi.advanceTimersByTimeAsync(ROUNDTRIP_WAIT_MS + 5000);
+    await vi.advanceTimersByTimeAsync(5000);
 
     expect(anchorClickSpy).not.toHaveBeenCalled();
     expect(divClickSpy).not.toHaveBeenCalled();
@@ -1312,46 +1447,58 @@ describe("inject/auto_reload 通知ページの更新", () => {
     expect(divTab.getAttribute("aria-selected")).toBe("false");
   });
 
-  it("ユーザーがスクロールしているときは通知カラムの自動更新を行わない", async () => {
+  it("先頭以外を表示している間の通知の自動更新は何もしない", async () => {
+    setDocumentVisibility("visible");
+    const states = recordVisibilityChanges();
     setScrolling(100);
     scrollWrites.length = 0;
     addSection();
 
     triggerReload();
-    await vi.advanceTimersByTimeAsync(ROUNDTRIP_WAIT_MS + 5000);
+    await vi.advanceTimersByTimeAsync(5000);
 
     expect(scrollWrites).toEqual([]);
     expect(scrollingElementStub.scrollTop).toBe(100);
+    expect(states).toEqual([]);
   });
 
-  it("通知ページで往復の途中にもう一度自動更新が実行されても二重に往復しない", async () => {
+  it("通知ページで続けて自動更新が実行されても、スクロールせず表示状態も元に戻る", async () => {
+    setDocumentVisibility("visible");
+    const states = recordVisibilityChanges();
     addSection();
 
     triggerReload();
     triggerReload();
-    await vi.advanceTimersByTimeAsync(ROUNDTRIP_WAIT_MS);
+    await vi.advanceTimersByTimeAsync(5000);
 
-    expect(scrollWrites).toEqual([ROUNDTRIP_MIN_DISTANCE_PX, 0]);
+    expect(scrollWrites).toEqual([]);
+    expect(states).toEqual(["hidden", "visible", "hidden", "visible"]);
+    expect(document.visibilityState).toBe("visible");
   });
 
-  it("通知ページで先頭へ戻す指定つきの自動更新はスクロール中でも先頭へ戻してから更新する", async () => {
+  it("先頭以外からの通知の手動更新は先頭へ戻してから更新する", async () => {
+    setDocumentVisibility("visible");
+    const scrollTopAtSignal: number[] = [];
+    const states = recordVisibilityChanges(() =>
+      scrollTopAtSignal.push(scrollingElementStub.scrollTop),
+    );
     setScrolling(100);
     scrollWrites.length = 0;
     addSection();
 
     triggerReload(true);
 
-    expect(scrollWrites).toEqual([0, ROUNDTRIP_MIN_DISTANCE_PX]);
-    await vi.advanceTimersByTimeAsync(ROUNDTRIP_WAIT_MS);
-    expect(scrollWrites).toEqual([0, ROUNDTRIP_MIN_DISTANCE_PX, 0]);
+    expect(scrollWrites).toEqual([0]);
+    expect(scrollingElementStub.scrollTop).toBe(0);
+    expect(states).toEqual(["hidden", "visible"]);
+    expect(scrollTopAtSignal).toEqual([0, 0]);
   });
 
-  it("スクロール往復のあとに見たことのある最新より新しい時刻の通知が現れると報告される", async () => {
+  it("更新で現れた新着は未読として1回だけ報告する（通知）", async () => {
     const section = addSection();
     section.appendChild(buildNotificationArticle("2026-09-19T00:45:55Z"));
 
     triggerReload();
-    await vi.advanceTimersByTimeAsync(ROUNDTRIP_WAIT_MS);
 
     section.appendChild(buildNotificationArticle("2026-09-19T01:00:00Z"));
     await vi.advanceTimersByTimeAsync(0);
@@ -1360,15 +1507,15 @@ describe("inject/auto_reload 通知ページの更新", () => {
   });
 
   describe("更新の開始時の新着判定", () => {
-    /** 往復の待ち時間と、続く監視窓（30 秒）を流し切る。 */
-    async function finishRoundtripAndWindow(): Promise<void> {
-      await vi.advanceTimersByTimeAsync(ROUNDTRIP_WAIT_MS + 30000);
+    /** 更新後の監視窓（30 秒）を流し切る。 */
+    async function finishWindow(): Promise<void> {
+      await vi.advanceTimersByTimeAsync(30000);
     }
 
-    /** 更新を 1 回実行し、往復と監視窓の完了まで進める。 */
+    /** 更新を 1 回実行し、監視窓の完了まで進める。 */
     async function reloadAndFinish(): Promise<void> {
       triggerReload();
-      await finishRoundtripAndWindow();
+      await finishWindow();
     }
 
     it("更新の開始時に、基準より新しい通知が表示されていれば新着として報告する", async () => {
@@ -1384,7 +1531,7 @@ describe("inject/auto_reload 通知ページの更新", () => {
       expectReportedNewPostOnce();
 
       // 基準は 10:05 になっているので、次の更新では報告されない
-      await finishRoundtripAndWindow();
+      await finishWindow();
       await reloadAndFinish();
       expectReportedNewPostOnce();
     });
@@ -1439,7 +1586,7 @@ describe("inject/auto_reload 通知ページの更新", () => {
       scrollWrites.length = 0;
 
       triggerReload();
-      await finishRoundtripAndWindow();
+      await finishWindow();
 
       expect(scrollWrites).toEqual([]);
       expect(invokeMock).not.toHaveBeenCalled();
@@ -1455,7 +1602,7 @@ describe("inject/auto_reload 通知ページの更新", () => {
       expectReportedNewPostOnce();
 
       // 先頭へ戻した後の監視窓で新しい通知が現れないまま 30 秒経つ
-      await finishRoundtripAndWindow();
+      await finishWindow();
 
       expectReportedNewPostOnce();
     });
@@ -1465,11 +1612,10 @@ describe("inject/auto_reload 通知ページの更新", () => {
     /** 先頭固定の時間（ms）。 */
     const PIN_MS = 1500;
 
-    it("往復で先頭へ戻した直後にDOMが変化してscrollTopがずれても0に戻される", async () => {
+    it("更新の直後にDOMが変化してscrollTopがずれても0に戻される（通知）", async () => {
       const section = addSection();
 
       triggerReload();
-      await vi.advanceTimersByTimeAsync(ROUNDTRIP_WAIT_MS);
 
       setScrolling(120);
       section.appendChild(buildNotificationArticle("2026-09-19T00:45:55Z"));
@@ -1482,7 +1628,6 @@ describe("inject/auto_reload 通知ページの更新", () => {
       addSection();
 
       triggerReload();
-      await vi.advanceTimersByTimeAsync(ROUNDTRIP_WAIT_MS);
 
       setScrolling(80);
       window.dispatchEvent(new Event("scroll"));
@@ -1495,7 +1640,6 @@ describe("inject/auto_reload 通知ページの更新", () => {
         const section = addSection();
 
         triggerReload();
-        await vi.advanceTimersByTimeAsync(ROUNDTRIP_WAIT_MS);
 
         window.dispatchEvent(new Event(type));
         setScrolling(120);
@@ -1513,7 +1657,6 @@ describe("inject/auto_reload 通知ページの更新", () => {
       section.appendChild(buildNotificationArticle("2026-09-19T00:45:55Z"));
 
       triggerReload();
-      await vi.advanceTimersByTimeAsync(ROUNDTRIP_WAIT_MS);
       await vi.advanceTimersByTimeAsync(PIN_MS);
 
       setScrolling(120);
@@ -1530,7 +1673,6 @@ describe("inject/auto_reload 通知ページの更新", () => {
         section.appendChild(buildNotificationArticle("2026-09-19T00:45:55Z"));
 
         triggerReload();
-        await vi.advanceTimersByTimeAsync(ROUNDTRIP_WAIT_MS);
         await vi.advanceTimersByTimeAsync(PIN_MS);
 
         window.dispatchEvent(new Event(type));
@@ -1543,36 +1685,39 @@ describe("inject/auto_reload 通知ページの更新", () => {
       });
     }
 
-    it("先頭固定の時間が過ぎた後にX起因でずれたままでも、次の自動更新は先頭へ補正してスクロール往復を行う", async () => {
+    it("先頭固定の時間が過ぎた後にX起因でずれたままでも、次の自動更新は先頭へ補正してから更新する", async () => {
       await vi.advanceTimersByTimeAsync(NAVIGATION_GRACE_MS);
+      setDocumentVisibility("visible");
       addSection();
       triggerReload();
-      await vi.advanceTimersByTimeAsync(ROUNDTRIP_WAIT_MS);
       await vi.advanceTimersByTimeAsync(PIN_MS);
 
       setScrolling(30);
       scrollWrites.length = 0;
+      const states = recordVisibilityChanges();
       triggerReload();
 
-      expect(scrollWrites).toEqual([0, ROUNDTRIP_MIN_DISTANCE_PX]);
-      await vi.advanceTimersByTimeAsync(ROUNDTRIP_WAIT_MS);
-      expect(scrollWrites).toEqual([0, ROUNDTRIP_MIN_DISTANCE_PX, 0]);
+      expect(scrollWrites).toEqual([0]);
+      expect(scrollingElementStub.scrollTop).toBe(0);
+      expect(states).toEqual(["hidden", "visible"]);
     });
 
     it("ユーザーがキー操作でスクロールした位置では、次の自動更新を行わない", async () => {
       addSection();
       triggerReload();
-      await vi.advanceTimersByTimeAsync(ROUNDTRIP_WAIT_MS);
       await vi.advanceTimersByTimeAsync(PIN_MS);
 
       window.dispatchEvent(new Event("keydown"));
       setScrolling(120);
       scrollWrites.length = 0;
+      setDocumentVisibility("visible");
+      const states = recordVisibilityChanges();
       triggerReload();
-      await vi.advanceTimersByTimeAsync(ROUNDTRIP_WAIT_MS + 5000);
+      await vi.advanceTimersByTimeAsync(5000);
 
       expect(scrollWrites).toEqual([]);
       expect(scrollingElementStub.scrollTop).toBe(120);
+      expect(states).toEqual([]);
     });
 
     it("先頭固定中のずれ補正の後でも新着の通知は報告される", async () => {
@@ -1580,7 +1725,6 @@ describe("inject/auto_reload 通知ページの更新", () => {
       section.appendChild(buildNotificationArticle("2026-09-19T00:45:55Z"));
 
       triggerReload();
-      await vi.advanceTimersByTimeAsync(ROUNDTRIP_WAIT_MS);
 
       setScrolling(120);
       section.appendChild(buildNotificationArticle("2026-09-19T01:00:00Z"));
@@ -1668,11 +1812,13 @@ describe("inject/auto_reload 通知・検索ページの常時監視", () => {
     expect(scrollingElementStub.scrollTop).toBe(0);
 
     scrollWrites.length = 0;
+    setDocumentVisibility("visible");
+    const states = recordVisibilityChanges();
     triggerReload();
-    expect(scrollWrites).toEqual([ROUNDTRIP_MIN_DISTANCE_PX]);
+    await vi.advanceTimersByTimeAsync(5000);
 
-    await vi.advanceTimersByTimeAsync(ROUNDTRIP_WAIT_MS);
-    expect(scrollWrites).toEqual([ROUNDTRIP_MIN_DISTANCE_PX, 0]);
+    expect(scrollWrites).toEqual([]);
+    expect(states).toEqual(["hidden", "visible"]);
   });
 
   it("ページを開いてから最初の自動更新までに入った新着も報告される", async () => {
@@ -1704,7 +1850,7 @@ describe("inject/auto_reload 通知・検索ページの常時監視", () => {
     expectReportedNewPostOnce();
 
     triggerReload();
-    await vi.advanceTimersByTimeAsync(ROUNDTRIP_WAIT_MS + 30000);
+    await vi.advanceTimersByTimeAsync(30000);
 
     expectReportedNewPostOnce();
   });
@@ -1787,15 +1933,18 @@ describe("inject/auto_reload 通知・検索ページの常時監視", () => {
     await vi.advanceTimersByTimeAsync(USER_INPUT_GRACE_MS + 1);
 
     scrollWrites.length = 0;
+    setDocumentVisibility("visible");
+    const states = recordVisibilityChanges();
     triggerReload();
-    await vi.advanceTimersByTimeAsync(ROUNDTRIP_WAIT_MS + 5000);
+    await vi.advanceTimersByTimeAsync(5000);
 
     expect(scrollWrites).toEqual([]);
     expect(scrollingElementStub.scrollTop).toBe(120);
+    expect(states).toEqual([]);
   });
 
-  it("自動更新のスクロール往復の途中では、下へのスクロールを先頭へ戻さない", async () => {
-    await showBaseline();
+  it("検索の自動更新のスクロール往復の途中では、下へのスクロールを先頭へ戻さない", async () => {
+    await showBaseline(WATCHED_PAGES[1]);
     scrollWrites.length = 0;
 
     triggerReload();
@@ -1872,11 +2021,14 @@ describe("inject/auto_reload 通知・検索ページを開いた直後と戻る
     expect(scrollingElementStub.scrollTop).toBe(30);
 
     scrollWrites.length = 0;
+    setDocumentVisibility("visible");
+    const states = recordVisibilityChanges();
     triggerReload();
-    await vi.advanceTimersByTimeAsync(ROUNDTRIP_WAIT_MS + 5000);
+    await vi.advanceTimersByTimeAsync(5000);
 
     expect(scrollWrites).toEqual([]);
     expect(scrollingElementStub.scrollTop).toBe(30);
+    expect(states).toEqual([]);
   });
 
   it("戻る/進む操作の直後に X が表示位置を復元しても、先頭へ戻さない", async () => {

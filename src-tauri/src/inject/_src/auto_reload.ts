@@ -90,7 +90,7 @@ export function collectMaxNotificationTimeMs(section: Element): number | null {
   // observer とは別物であり、互いに干渉しないよう独立した変数で管理する。
   let currentTweetObserver: MutationObserver | null = null;
 
-  // 検索・通知ページの更新（スクロール往復）: 下へスクロールする距離の決め方。
+  // 検索ページの更新（スクロール往復）: 下へスクロールする距離の決め方。
   // 必要な距離はビューポート高さの約 21〜24%（実測: 実カラム高さ 1424px で 300px は
   // 取得なし・350px は取得あり、Chrome 594px で 120px は取得なし・140px は取得あり）。
   // 固定値では背の高いカラムで届かないため、余裕を持たせてビューポート高さの 50% とし、
@@ -449,7 +449,70 @@ export function collectMaxNotificationTimeMs(section: Element): number | null {
   }
 
   /**
-   * 検索・通知ページの更新。選択中のタブへの再クリックや新着ボタンは効かないため、
+   * 通知ページの更新。スクロールせず、X に「非表示から表示へ戻った」と認識させて取得を促す。
+   * 実測（Windows）: スクロール往復では取得されず、この方式では約 7ms 後に取得される。
+   */
+  function triggerVisibilityRefresh(): void {
+    // X が自前で取得する前に、先に基準を確定する（取得で入る新着が基準に混ざらないように）。
+    // 前回の監視窓の外で入った新着はここで初めて基準より新しいものとして見つかる。
+    if (primeNewnessBaseline()) reportNewPostsCount(1);
+
+    const own = {
+      visibilityState: Object.getOwnPropertyDescriptor(
+        document,
+        "visibilityState",
+      ),
+      hidden: Object.getOwnPropertyDescriptor(document, "hidden"),
+    };
+    const emit = (): void => {
+      document.dispatchEvent(new Event("visibilitychange", { bubbles: true }));
+    };
+    const setVisibility = (state: "hidden" | "visible"): void => {
+      Object.defineProperty(document, "visibilityState", {
+        configurable: true,
+        get: () => state,
+      });
+      Object.defineProperty(document, "hidden", {
+        configurable: true,
+        get: () => state === "hidden",
+      });
+    };
+    // 差し替えは、もともと自前のプロパティがあればそれへ、無ければ削除して元（プロトタイプ）へ戻す。
+    const restore = (): void => {
+      for (const key of ["visibilityState", "hidden"] as const) {
+        const descriptor = own[key];
+        if (descriptor) Object.defineProperty(document, key, descriptor);
+        else delete (document as unknown as Record<string, unknown>)[key];
+      }
+    };
+    try {
+      setVisibility("hidden");
+      emit();
+      setVisibility("visible");
+      emit();
+    } catch {
+      // 更新の失敗でページを壊さない（下の finally で必ず元へ戻す）
+    } finally {
+      restore();
+    }
+    // 実際に非表示のカラム（Android の非アクティブタブなど）では、X に実際の状態を伝え直す。
+    if (document.visibilityState === "hidden") {
+      try {
+        emit();
+      } catch {
+        // 失敗してもページを壊さない
+      }
+    }
+
+    // 合図の直後に X が新着を挿入してずれるのを補正し、新着を監視する。
+    // pinScrollTop は waitForNewTweet() の observer より先に登録する。
+    const scrollingElement = document.scrollingElement;
+    if (scrollingElement) pinScrollTop(scrollingElement);
+    waitForNewTweet();
+  }
+
+  /**
+   * 検索ページの更新。選択中のタブへの再クリックや新着ボタンは効かないため、
    * 下へスクロールしてから先頭へ戻すことで X にタイムラインを取得し直させる。
    */
   function triggerScrollRoundtrip(): void {
@@ -631,7 +694,11 @@ export function collectMaxNotificationTimeMs(section: Element): number | null {
     // 手動更新（scrollToTop あり）のときだけ出す。スキップされる更新では出さない。
     if (scrollToTop) startRefreshLoading();
 
-    if (isScrollRoundtripPage()) {
+    if (isNotificationsPage()) {
+      triggerVisibilityRefresh();
+      return;
+    }
+    if (isSearchPage()) {
       // 監視の開始は先頭へ戻した後（triggerScrollRoundtrip 内）。
       triggerScrollRoundtrip();
       return;
