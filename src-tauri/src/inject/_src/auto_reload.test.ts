@@ -1263,6 +1263,350 @@ describe("inject/auto_reload 検索ページの更新", () => {
   });
 });
 
+describe("inject/auto_reload 検索ページの位置の読み出しによる更新", () => {
+  /** 位置の読み出しを置き換える時間（ms）。 */
+  const SHIFT_HOLD_MS = 100;
+  /** 低いビューポート（300px）で上へずらす距離（px）。 */
+  const SHIFT_DISTANCE_PX = ROUNDTRIP_MIN_DISTANCE_PX;
+  let scrollWrites: number[];
+  const scrollListeners: EventListener[] = [];
+
+  beforeEach(async () => {
+    await setUpAutoReloadPage();
+    history.pushState({}, "", "/search?q=rust&f=live");
+    scrollWrites = recordScrollTopWrites();
+  });
+
+  afterEach(() => {
+    for (const listener of scrollListeners.splice(0)) {
+      window.removeEventListener("scroll", listener);
+    }
+    vi.runAllTimers();
+    vi.useRealTimers();
+    restoreScrollTopRecorder();
+    restoreViewportHeight();
+    vi.restoreAllMocks();
+    history.replaceState({}, "", "/");
+  });
+
+  interface Timeline {
+    section: HTMLElement;
+    root: HTMLElement;
+    wrap: HTMLElement;
+    cell: HTMLElement;
+  }
+
+  /** section > div(root) > div(wrap) > cell という、セルの親から section 直下まで祖先が続く構造を作る。 */
+  function addTimeline(): Timeline {
+    const section = addSection();
+    const root = document.createElement("div");
+    const wrap = document.createElement("div");
+    const cell = document.createElement("div");
+    cell.dataset.testid = "cellInnerDiv";
+    section.appendChild(root);
+    root.appendChild(wrap);
+    wrap.appendChild(cell);
+    return { section, root, wrap, cell };
+  }
+
+  /** scroll が発火するたびに onScroll の戻り値を順に記録する。afterEach で外される。 */
+  function recordScrolls<T>(onScroll: () => T): T[] {
+    const records: T[] = [];
+    const listener: EventListener = () => {
+      records.push(onScroll());
+    };
+    window.addEventListener("scroll", listener);
+    scrollListeners.push(listener);
+    return records;
+  }
+
+  function ownRectReader(el: Element): PropertyDescriptor | undefined {
+    return Object.getOwnPropertyDescriptor(el, "getBoundingClientRect");
+  }
+
+  /** 更新の前後と途中で数える、画面（body 配下と html 直下）の要素数。 */
+  function countPageElements(): [number, number] {
+    return [
+      document.body.querySelectorAll("*").length,
+      document.documentElement.children.length,
+    ];
+  }
+
+  it("検索ページの更新ではスクロールせずに先頭から離れて戻ったと認識させる", async () => {
+    const { root, wrap } = addTimeline();
+    const tops = recordScrolls(() => [
+      root.getBoundingClientRect().top,
+      wrap.getBoundingClientRect().top,
+    ]);
+
+    triggerReload();
+
+    expect(tops).toEqual([[-SHIFT_DISTANCE_PX, -SHIFT_DISTANCE_PX]]);
+
+    await vi.advanceTimersByTimeAsync(SHIFT_HOLD_MS - 1);
+    expect(tops).toHaveLength(1);
+
+    await vi.advanceTimersByTimeAsync(1);
+    expect(tops).toEqual([
+      [-SHIFT_DISTANCE_PX, -SHIFT_DISTANCE_PX],
+      [0, 0],
+    ]);
+    expect(scrollWrites).toEqual([]);
+    expect(scrollingElementStub.scrollTop).toBe(0);
+  });
+
+  it("背の高いビューポートでは高さに比例した距離だけ上へずれて読める", async () => {
+    setViewportHeight(1424);
+    const { root } = addTimeline();
+    const tops = recordScrolls(() => root.getBoundingClientRect().top);
+
+    triggerReload();
+    await vi.advanceTimersByTimeAsync(SHIFT_HOLD_MS);
+
+    expect(tops).toEqual([-712, 0]);
+  });
+
+  it("検索の更新が終わると位置の読み出しの置き換えが残らない", async () => {
+    const { root, wrap, cell } = addTimeline();
+
+    triggerReload();
+    expect(ownRectReader(root)).toBeDefined();
+    expect(ownRectReader(wrap)).toBeDefined();
+
+    await vi.advanceTimersByTimeAsync(SHIFT_HOLD_MS);
+
+    expect(ownRectReader(root)).toBeUndefined();
+    expect(ownRectReader(wrap)).toBeUndefined();
+    expect(ownRectReader(cell)).toBeUndefined();
+  });
+
+  it("検索の更新が終わると、もとから自前の位置の読み出しを持っていた要素はそれが残る", async () => {
+    const { root, wrap } = addTimeline();
+    const own = vi.fn(() => new DOMRect(0, 7, 0, 0));
+    Object.defineProperty(root, "getBoundingClientRect", {
+      configurable: true,
+      value: own,
+    });
+    const original = ownRectReader(root);
+
+    triggerReload();
+    await vi.advanceTimersByTimeAsync(SHIFT_HOLD_MS);
+
+    expect(ownRectReader(root)).toEqual(original);
+    expect(root.getBoundingClientRect().top).toBe(7);
+    expect(ownRectReader(wrap)).toBeUndefined();
+  });
+
+  it("検索の更新が失敗しても位置の読み出しの置き換えが残らない", async () => {
+    const { root, wrap } = addTimeline();
+    const spy = vi.spyOn(window, "dispatchEvent").mockImplementation(() => {
+      throw new Error("発火に失敗");
+    });
+
+    expect(() => triggerReload()).not.toThrow();
+    await vi.advanceTimersByTimeAsync(SHIFT_HOLD_MS * 5);
+
+    expect(ownRectReader(root)).toBeUndefined();
+    expect(ownRectReader(wrap)).toBeUndefined();
+    expect(spy).toHaveBeenCalledTimes(1);
+
+    // 失敗のあとも次の更新を実行できる
+    spy.mockRestore();
+    const tops = recordScrolls(() => root.getBoundingClientRect().top);
+    triggerReload();
+    expect(tops).toEqual([-SHIFT_DISTANCE_PX]);
+  });
+
+  it("検索の更新の途中でスクリプトが再読み込みされても加えた変更が残らない", async () => {
+    const { root, wrap } = addTimeline();
+    const tops = recordScrolls(() => root.getBoundingClientRect().top);
+
+    triggerReload();
+    expect(ownRectReader(root)).toBeDefined();
+
+    window.__multiColumnX.disposeAutoReloadWatchers?.();
+
+    expect(ownRectReader(root)).toBeUndefined();
+    expect(ownRectReader(wrap)).toBeUndefined();
+
+    await vi.advanceTimersByTimeAsync(SHIFT_HOLD_MS * 5);
+    expect(tops).toEqual([-SHIFT_DISTANCE_PX]);
+    expect(scrollWrites).toEqual([]);
+  });
+
+  it("検索ページにポストが無いときは従来のスクロール往復で更新する", async () => {
+    addSection();
+    const tops = recordScrolls(() => scrollingElementStub.scrollTop);
+
+    triggerReload();
+    expect(scrollingElementStub.scrollTop).toBeGreaterThanOrEqual(
+      ROUNDTRIP_MIN_DISTANCE_PX,
+    );
+    await vi.advanceTimersByTimeAsync(ROUNDTRIP_WAIT_MS);
+
+    expect(scrollWrites).toEqual([ROUNDTRIP_MIN_DISTANCE_PX, 0]);
+    expect(scrollingElementStub.scrollTop).toBe(0);
+    expect(tops).toEqual([]);
+  });
+
+  it("検索ページにタイムラインの枠が見つからないときは従来のスクロール往復で更新する", async () => {
+    // セルの親が section そのもの（祖先が取れない）
+    const section = addSection();
+    const cell = document.createElement("div");
+    cell.dataset.testid = "cellInnerDiv";
+    section.appendChild(cell);
+
+    triggerReload();
+    await vi.advanceTimersByTimeAsync(ROUNDTRIP_WAIT_MS);
+
+    expect(scrollWrites).toEqual([ROUNDTRIP_MIN_DISTANCE_PX, 0]);
+    expect(scrollingElementStub.scrollTop).toBe(0);
+    expect(ownRectReader(cell)).toBeUndefined();
+  });
+
+  it("検索の更新中にもう一度更新しても二重に実行しない", async () => {
+    const { root } = addTimeline();
+    const tops = recordScrolls(() => root.getBoundingClientRect().top);
+
+    triggerReload();
+    triggerReload();
+    await vi.advanceTimersByTimeAsync(SHIFT_HOLD_MS);
+
+    expect(tops).toEqual([-SHIFT_DISTANCE_PX, 0]);
+    expect(scrollWrites).toEqual([]);
+    expect(scrollingElementStub.scrollTop).toBe(0);
+  });
+
+  it("検索の更新が完了したあとは次の更新を再び実行できる", async () => {
+    const { root } = addTimeline();
+    const tops = recordScrolls(() => root.getBoundingClientRect().top);
+
+    triggerReload();
+    await vi.advanceTimersByTimeAsync(SHIFT_HOLD_MS);
+    triggerReload();
+    await vi.advanceTimersByTimeAsync(SHIFT_HOLD_MS);
+
+    expect(tops).toEqual([-SHIFT_DISTANCE_PX, 0, -SHIFT_DISTANCE_PX, 0]);
+  });
+
+  it("更新のために操作を遮る要素を画面に加えない（検索）", async () => {
+    addTimeline();
+    const before = countPageElements();
+    const during = recordScrolls(countPageElements);
+
+    triggerReload();
+    await vi.advanceTimersByTimeAsync(SHIFT_HOLD_MS);
+
+    expect(during).toHaveLength(2);
+    for (const counts of during) expect(counts).toEqual(before);
+    expect(countPageElements()).toEqual(before);
+  });
+
+  it("先頭以外を表示している間の検索の自動更新は何もしない", async () => {
+    const { root } = addTimeline();
+    const tops = recordScrolls(() => root.getBoundingClientRect().top);
+    setScrolling(100);
+    scrollWrites.length = 0;
+
+    triggerReload();
+    await vi.advanceTimersByTimeAsync(5000);
+
+    expect(tops).toEqual([]);
+    expect(ownRectReader(root)).toBeUndefined();
+    expect(scrollWrites).toEqual([]);
+    expect(scrollingElementStub.scrollTop).toBe(100);
+  });
+
+  it("先頭以外からの検索の手動更新は先頭へ戻してから更新する", async () => {
+    const { root } = addTimeline();
+    const scrollTopAtSignal = recordScrolls(
+      () => scrollingElementStub.scrollTop,
+    );
+    const tops = recordScrolls(() => root.getBoundingClientRect().top);
+    setScrolling(100);
+    scrollWrites.length = 0;
+
+    triggerReload(true);
+    await vi.advanceTimersByTimeAsync(SHIFT_HOLD_MS);
+
+    expect(scrollWrites).toEqual([0]);
+    expect(scrollingElementStub.scrollTop).toBe(0);
+    expect(scrollTopAtSignal).toEqual([0, 0]);
+    expect(tops).toEqual([-SHIFT_DISTANCE_PX, 0]);
+  });
+
+  it("更新の直後に新着が先頭へ入ってずれても先頭へ戻される（検索）", async () => {
+    const { cell } = addTimeline();
+    addArticleWithStatusId(cell, "1000");
+
+    triggerReload();
+    await vi.advanceTimersByTimeAsync(SHIFT_HOLD_MS);
+
+    setScrolling(120);
+    addArticleWithStatusId(cell, "1001");
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(scrollingElementStub.scrollTop).toBe(0);
+  });
+
+  for (const type of ["wheel", "touchstart", "keydown", "mousedown"]) {
+    it(`更新の直後でも${type}の操作をした後にずれた表示位置は戻さない（検索）`, async () => {
+      const { cell } = addTimeline();
+      addArticleWithStatusId(cell, "1000");
+
+      triggerReload();
+      await vi.advanceTimersByTimeAsync(SHIFT_HOLD_MS);
+
+      window.dispatchEvent(new Event(type));
+      setScrolling(120);
+      addArticleWithStatusId(cell, "1001");
+      window.dispatchEvent(new Event("scroll"));
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(scrollingElementStub.scrollTop).toBe(120);
+    });
+  }
+
+  it("更新で現れた新着は未読として1回だけ報告する（検索）", async () => {
+    const { cell } = addTimeline();
+    addArticleWithStatusId(cell, "1000");
+
+    triggerReload();
+    await vi.advanceTimersByTimeAsync(SHIFT_HOLD_MS);
+
+    addArticleWithStatusId(cell, "1001");
+    await vi.advanceTimersByTimeAsync(0);
+
+    expectReportedNewPostOnce();
+  });
+
+  it("位置を置き換えている間に現れた新着も未読として1回だけ報告する（検索）", async () => {
+    const { cell } = addTimeline();
+    addArticleWithStatusId(cell, "1000");
+
+    triggerReload();
+    addArticleWithStatusId(cell, "1001");
+    await vi.advanceTimersByTimeAsync(SHIFT_HOLD_MS + 5000);
+
+    expectReportedNewPostOnce();
+  });
+
+  it("位置を置き換えている間にページが検索ページでなくなっても元へ戻り、先頭への固定はしない", async () => {
+    const { root, wrap } = addTimeline();
+
+    triggerReload();
+    history.pushState({}, "", "/home");
+    await vi.advanceTimersByTimeAsync(SHIFT_HOLD_MS);
+
+    expect(ownRectReader(root)).toBeUndefined();
+    expect(ownRectReader(wrap)).toBeUndefined();
+
+    setScrolling(120);
+    window.dispatchEvent(new Event("scroll"));
+    expect(scrollingElementStub.scrollTop).toBe(120);
+  });
+});
+
 describe("inject/auto_reload 通知ページの更新", () => {
   let scrollWrites: number[];
 

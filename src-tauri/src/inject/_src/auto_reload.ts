@@ -101,6 +101,11 @@ export function collectMaxNotificationTimeMs(section: Element): number | null {
   // 実測: 同一タスク内・rAF での即戻しは取得されないため setTimeout で待つ。
   const SCROLL_ROUNDTRIP_WAIT_MS = 60;
 
+  // 検索の更新で、タイムラインの位置の読み出しを置き換えておく時間（ms）。
+  // X の位置更新（アイドル時実行）が置き換え中に測定できるよう、実測で有効だった
+  // 60〜200ms の中間を使う。
+  const SEARCH_SHIFT_HOLD_MS = 100;
+
   // 先頭へ戻した後に scrollTop = 0 を再主張する時間（ms）。
   const SCROLL_TOP_PIN_MS = 1500;
   // 先頭固定を即座に解除するユーザー操作。
@@ -187,6 +192,8 @@ export function collectMaxNotificationTimeMs(section: Element): number | null {
   let scrollRoundtripRunning = false;
   // 実行中の先頭固定の解除関数。二重固定を防ぐ。
   let releaseScrollTopPin: (() => void) | null = null;
+  // 実行中の位置の読み出しの置き換えを中断して元へ戻す関数（再注入・dispose 用）。無ければ null。
+  let cancelSearchShift: (() => void) | null = null;
 
   function isScrolling(): boolean {
     return document.scrollingElement
@@ -542,6 +549,142 @@ export function collectMaxNotificationTimeMs(section: Element): number | null {
     }, SCROLL_ROUNDTRIP_WAIT_MS);
   }
 
+  /** DOMRect 互換の矩形を作る（DOMRect が無い環境では同じ形のオブジェクト）。 */
+  function toRect(
+    x: number,
+    y: number,
+    width: number,
+    height: number,
+  ): DOMRect {
+    if (typeof DOMRect === "function") return new DOMRect(x, y, width, height);
+    return {
+      x,
+      y,
+      width,
+      height,
+      top: y,
+      left: x,
+      right: x + width,
+      bottom: y + height,
+      toJSON() {
+        return this;
+      },
+    } as DOMRect;
+  }
+
+  /**
+   * タイムラインのセルの親から section の直下の子までの祖先を返す。
+   * セルが無い、または祖先が section の子孫として連続して取れなければ null。
+   */
+  function findTimelineShiftTargets(): Element[] | null {
+    const section = document.querySelector("section[aria-labelledby]");
+    if (!section) return null;
+    const cell = section.querySelector('[data-testid="cellInnerDiv"]');
+    if (!cell) return null;
+    const targets: Element[] = [];
+    let node = cell.parentElement;
+    while (node && node !== section) {
+      targets.push(node);
+      node = node.parentElement;
+    }
+    // section へたどり着かなかった（section の外へ抜けた）場合と、セルの親が section 自身の場合は
+    // X の想定外の構造として扱う。
+    return node === section && targets.length > 0 ? targets : null;
+  }
+
+  /**
+   * 検索ページの更新。スクロールせず、タイムラインの根元の位置の読み出しを一時的に上へずらして
+   * scroll を発火し、少し待って元へ戻して再び scroll を発火することで、X に
+   * 「先頭から離れて戻った」と認識させて取得を促す。
+   * 実測（Windows）: X の仮想リストは根元の getBoundingClientRect().top からスクロール量を求める。
+   * 画面には何も加えない。
+   * 戻り値が false のときは必要な要素が無く何もしていない（呼び出し側が従来の往復へ退避する）。
+   */
+  function triggerSearchShiftRefresh(): boolean {
+    // 実行中の再要求は二重に実行しない（従来の往復へも退避しない）。
+    if (scrollRoundtripRunning) return true;
+    const targets = findTimelineShiftTargets();
+    if (!targets) return false;
+
+    // 実行中は常時監視（handleScrollRoundtripPageChange）を止める。必ず finish で下ろす。
+    scrollRoundtripRunning = true;
+    // 取得された結果が基準に混ざらないよう、先に基準を確定する。
+    if (primeNewnessBaseline()) reportNewPostsCount(1);
+
+    const distance = getScrollRoundtripDistance();
+    const readRect = Element.prototype.getBoundingClientRect;
+    // もともと自前のプロパティがあればそれを退避し、戻すときに復元する。
+    const originals = targets.map((el) =>
+      Object.getOwnPropertyDescriptor(el, "getBoundingClientRect"),
+    );
+    const shift = (): void => {
+      for (const el of targets) {
+        Object.defineProperty(el, "getBoundingClientRect", {
+          configurable: true,
+          value(this: Element): DOMRect {
+            const rect = readRect.call(this);
+            return toRect(rect.x, rect.y - distance, rect.width, rect.height);
+          },
+        });
+      }
+    };
+    const unshift = (): void => {
+      targets.forEach((el, i) => {
+        const descriptor = originals[i];
+        if (descriptor) {
+          Object.defineProperty(el, "getBoundingClientRect", descriptor);
+        } else {
+          delete (el as unknown as Record<string, unknown>)
+            .getBoundingClientRect;
+        }
+      });
+    };
+    const emitScroll = (): void => {
+      window.dispatchEvent(new Event("scroll"));
+    };
+
+    let finished = false;
+    let timerId: ReturnType<typeof setTimeout> | null = null;
+
+    // 置き換えは何があっても先に元へ戻す。afterRun が false のとき（中断・失敗）は後処理をしない。
+    function finish(afterRun: boolean): void {
+      if (finished) return;
+      finished = true;
+      if (timerId !== null) clearTimeout(timerId);
+      try {
+        unshift();
+      } finally {
+        if (cancelSearchShift === cancel) cancelSearchShift = null;
+        scrollRoundtripRunning = false;
+      }
+      if (!afterRun) return;
+      try {
+        emitScroll();
+      } catch {
+        // 更新の失敗でページを壊さない
+      }
+      // 待っている間に別ページへ移っていたら後処理はしない。
+      if (!isSearchPage()) return;
+      const scrollingElement = document.scrollingElement;
+      if (scrollingElement) pinScrollTop(scrollingElement);
+      waitForNewTweet();
+    }
+    function cancel(): void {
+      finish(false);
+    }
+    cancelSearchShift = cancel;
+
+    try {
+      shift();
+      emitScroll();
+      timerId = setTimeout(() => finish(true), SEARCH_SHIFT_HOLD_MS);
+    } catch {
+      // 更新の失敗でページを壊さない（置き換えは finish で必ず元へ戻す）
+      finish(false);
+    }
+    return true;
+  }
+
   // --- 手動更新のローディングバー ---
   // 状態遷移は refresh_loading_logic.ts（純粋ロジック）に任せ、ここでは
   // XHR 観測・バー DOM・ポーリングタイマーの副作用だけを扱う。
@@ -699,8 +842,9 @@ export function collectMaxNotificationTimeMs(section: Element): number | null {
       return;
     }
     if (isSearchPage()) {
-      // 監視の開始は先頭へ戻した後（triggerScrollRoundtrip 内）。
-      triggerScrollRoundtrip();
+      // タイムラインの根元が見つからないときだけ従来のスクロール往復で更新する。
+      // 往復の監視の開始は先頭へ戻した後（triggerScrollRoundtrip 内）。
+      if (!triggerSearchShiftRefresh()) triggerScrollRoundtrip();
       return;
     }
 
@@ -827,6 +971,7 @@ export function collectMaxNotificationTimeMs(section: Element): number | null {
   const disposeWatchers = startWatchers();
   window.__multiColumnX.disposeAutoReloadWatchers = function (): void {
     disposeWatchers();
+    cancelSearchShift?.();
     disposeRefreshLoading();
   };
 })();
