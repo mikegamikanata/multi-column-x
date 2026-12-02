@@ -64,6 +64,17 @@ object AppBridge {
   )
 
   /**
+   * column WebView 内の image_popup.ts / video_long_press_menu.ts から、画像・動画の
+   * ポップアップ表示要求が届いたときに MediaPopupBridge から呼ぶ。
+   * label は送信元カラムのラベル（Rust の registry キーと同一）。
+   */
+  @JvmStatic
+  external fun onMediaPopupRequest(
+    label: String,
+    url: String,
+  )
+
+  /**
    * ポップアップ内の popup_toolbar.ts から、公式設定スナップショットが
    * 届いたときに PopupSessionBridge から呼ぶ。
    */
@@ -106,6 +117,15 @@ object AppBridge {
    */
   @JvmStatic
   external fun onSwipeDoubleTap()
+
+  /**
+   * カラム WebView が指で操作され、選択中カラムを切り替えるべきと判定したとき
+   * （[ColumnTouchResolver]）に呼ぶ。label はカラムのラベル（column-<カラムID>）。
+   * Rust 側はカラム ID を取り出して mobile-column-touched イベントを React へ emit する。
+   * 切り替えるかどうかの最終判断は React が行う。
+   */
+  @JvmStatic
+  external fun onColumnTouched(label: String)
 
   /**
    * バックアップの SAF 入出力（MainActivity.startBackupExport / startBackupImport）の完了を

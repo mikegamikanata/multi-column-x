@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="mcx-synced-commit" content="d06c40e" />
+    <meta name="mcx-synced-commit" content="0987f12" />
     <title>inject スクリプト | MCX 開発者ガイド</title>
     <link rel="stylesheet" href="assets/common.css" />
   </head>
@@ -234,7 +234,8 @@
                 <td>
                   <code>__mcxPopupBridge</code> /
                   <code>__mcxVideoDownloadBridge</code> /
-                  <code>__mcxApiRateLimitBridge</code>（オリジンを x.com /
+                  <code>__mcxApiRateLimitBridge</code> /
+                  <code>__mcxMediaPopupBridge</code>（オリジンを x.com /
                   twitter.com 系に限定）。
                 </td>
               </tr>
@@ -418,7 +419,7 @@
             <p>
               ポップアップ／コンポーズ窓は
               <code>build_popup_init_script</code>：dom_observer → 言語 → i18n →
-              アカウント等の window 変数 → popup_toolbar →
+              アカウント等の window 変数 → popup_toolbar_space → popup_toolbar →
               popup_video_autoplay。<code>minimal_injection</code>（external
               カラム）は custom_css のみ。
             </p>
@@ -460,9 +461,17 @@
           <h3 id="detail-autoreload">auto_reload：更新方式の違いを吸収する</h3>
           <ul>
             <li>
-              検索・通知は『下へスクロール → 60ms 後に先頭へ戻す』で X
-              の取得を誘発し、おすすめ／リストはタブの再クリック、フォロー中は
+              通知は表示状態を一時的に hidden → visible へ差し替えて
+              <code>visibilitychange</code> を発火、検索はタイムライン根元の
+              <code>getBoundingClientRect</code>
+              を一時的に上へずらして <code>scroll</code> を発火（100ms
+              後に戻して再発火）し、どちらもスクロールせずに X
+              の取得を誘発します。検索でセルや枠が見つからないときだけ従来の『下へスクロール
+              →
+              先頭へ戻す』往復に退避。おすすめ／リストはタブの再クリック、フォロー中は
               focus と新着ボタンのクリック。リスト詳細は自動更新の対象外。
+              いずれも X
+              の内部動作に依存するため、効かなくなる可能性があり、リリース前に実機で確認します。
             </li>
             <li>
               新着判定は<b>『見たことのある最大の status ID より新しい ID』</b
@@ -528,6 +537,13 @@
             は invoke、Android は
             <code>__mcxPopupBridge</code>
             に投げます。ポップアップは言語の即時切替の対象外で、作成時の言語で固定されます。
+          </p>
+          <p>
+            ツールバーはページに重ねて描画するため、<code
+              >popup_toolbar_space</code
+            >
+            がページ下端の固定部品を持ち上げて領域を空けます。判定条件と限界は
+            <code>docs/development/compose-popup-topbar-notes.md</code>。
           </p>
 
           <h3 id="detail-header">header_customizer：React 製で大きい理由</h3>

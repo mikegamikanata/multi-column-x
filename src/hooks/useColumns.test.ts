@@ -433,6 +433,39 @@ describe("useColumns mobile", () => {
     );
     expect((col3Call?.[1] as any)?.bounds.x).toBeGreaterThanOrEqual(0);
   });
+
+  it("ダイアログを閉じた後の配置し直しでも表示中のカラムの組は変わらない", async () => {
+    useAppStore.setState({ profileApiSupported: true });
+    const { result } = renderHook(() => useColumns());
+    await act(async () => {
+      await result.current.setActiveColumn("col-1");
+    });
+    await act(async () => {
+      await result.current.selectColumn("col-2");
+    });
+    // ダイアログを開くと全カラムが画面外へ退避される
+    await act(async () => {
+      await result.current.hideColumnWebviews();
+    });
+    mockInvoke.mockClear();
+
+    // ダイアログを閉じると配置し直しが行われる
+    await act(async () => {
+      await result.current.recalculateAllBounds();
+    });
+
+    const xOf = (id: string) =>
+      (
+        mockInvoke.mock.calls.find(
+          (c) =>
+            c[0] === "resize_column_webview" &&
+            (c[1] as any).bounds.columnId === id,
+        )?.[1] as any
+      )?.bounds.x;
+    expect(xOf("col-1")).toBe(0);
+    expect(xOf("col-2")).toBeGreaterThan(0);
+    expect(xOf("col-3")).toBeLessThan(0);
+  });
 });
 
 describe("useColumns desktop recreateAllWebviews", () => {

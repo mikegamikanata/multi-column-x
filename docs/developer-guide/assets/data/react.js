@@ -75,10 +75,11 @@ Object.assign(window.MCX_DATA.details, {
     layer: "react",
     summary:
       "Tauri invoke を包む薄いラッパー層。コマンド名は constants/ipc.ts の IPC_COMMANDS を使う。",
-    body: "<p><code>columnWebview.ts</code>（作成・リサイズ・削除・eval）、<code>externalColumn.ts</code>、<code>columnReload.ts</code>、<code>backup.ts</code>、<code>updater.ts</code>、<code>releasePage.ts</code>、<code>extensions.ts</code>。UI から Rust を呼ぶ入口を一箇所に集め、呼び出し前後の共通処理（保存待ち、構築署名の記録など）をここに置く。</p>",
+    body: "<p><code>columnWebview.ts</code>（作成・リサイズ・削除・eval）、<code>externalColumn.ts</code>、<code>mediaPopup.ts</code>、<code>columnReload.ts</code>、<code>backup.ts</code>、<code>updater.ts</code>、<code>releasePage.ts</code>、<code>extensions.ts</code>。UI から Rust を呼ぶ入口を一箇所に集め、呼び出し前後の共通処理（保存待ち、構築署名の記録など）をここに置く。</p>",
     files: [
       "src/services/columnWebview.ts",
       "src/services/externalColumn.ts",
+      "src/services/mediaPopup.ts",
       "src/services/columnReload.ts",
       "src/services/backup.ts",
       "src/services/updater.ts",
@@ -836,7 +837,7 @@ Object.assign(window.MCX_DATA.catalogs, {
         summary: "mobile のアクティブカラム管理・スワイプナビ・起動時復元。",
         area: "カラム",
         detail:
-          "<p><code>setActiveColumn</code> は Cookie 切替 → hide 分 → show 分（アクティブを最後）の順に resize。世代番号で古い呼び出しを打ち切る。アクティブ ID は localStorage に保存しバックグラウンド復帰に備える。</p>",
+          '<p><code>setActiveColumn</code> は Cookie 切替 → hide 分 → show 分（アクティブを最後）の順に resize。世代番号で古い呼び出しを打ち切る。アクティブ ID は localStorage に保存しバックグラウンド復帰に備える。指で操作されたカラム（<code>mobile-column-touched</code>）は表示窓を保ったまま選択中にする。画面サイズの変化やダイアログを閉じた後の配置し直しは <code>keepWindow: "sameCount"</code> で、表示列数が変わらない限り表示中の組を保つ。</p>',
         files: ["src/hooks/useMobileColumns.ts"],
       },
       {
@@ -1028,6 +1029,15 @@ Object.assign(window.MCX_DATA.catalogs, {
         files: ["src/services/columnWebview.ts"],
       },
       {
+        name: "mediaPopup.ts",
+        summary:
+          "モバイルの複数カラム表示フラグ（メディアのポップアップ可否）をネイティブへ同期。直前と同じ値は送らない。",
+        cmds: "set_mobile_media_popup_active",
+        detail:
+          "<p>値は <code>useMobileColumns</code> が <code>isMultiColumnLayout(layout)</code> で求める。保持者は Kotlin（<code>MediaPopupFlagSync</code>）で、React は通知するだけ。</p>",
+        files: ["src/services/mediaPopup.ts"],
+      },
+      {
         name: "externalColumn.ts",
         summary:
           "external カラム（アカウント非依存の任意 URL）のデータディレクトリ解決と削除。",
@@ -1088,7 +1098,7 @@ Object.assign(window.MCX_DATA.catalogs, {
       {
         name: "gridLayout.ts",
         summary:
-          "calculateGridBounds / mobileColumnLayout / rem 高さ定数と px 化（getHeaderHeight など）。",
+          "calculateGridBounds / mobileColumnLayout / isMultiColumnLayout / rem 高さ定数と px 化（getHeaderHeight など）。",
         files: ["src/lib/gridLayout.ts"],
         docs: ["../development/ui-scale-notes.md"],
       },
@@ -1274,6 +1284,13 @@ Object.assign(window.MCX_DATA.catalogs, {
         source: "Android (JNI)",
         summary: "最前面ポップアップを閉じる。",
         files: ["src/constants/ipc.ts"],
+      },
+      {
+        name: "mobile-column-touched",
+        source: "Android (JNI)",
+        summary:
+          "指で操作されたカラムを選択中にする（表示中のカラムの組は変えない）。",
+        files: ["src/hooks/useMobileColumns.ts"],
       },
       {
         name: "mobile-swipe-navigate / mobile-swipe-progress / mobile-swipe-double-tap",

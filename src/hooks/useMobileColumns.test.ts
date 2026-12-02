@@ -15,6 +15,7 @@ import {
 import { columnBuildSignature } from "../lib/columnBuildSignature";
 import { setRootFontPx } from "../lib/uiScale";
 import { resolveColumnDataDirectory } from "../services/externalColumn";
+import { resetMobileMediaPopupSync } from "../services/mediaPopup";
 import { useAppStore } from "../store/useAppStore";
 import type { Account, Column } from "../types";
 import { DEFAULT_COLUMN_SETTINGS, DEFAULT_GLOBAL_SETTINGS } from "../types";
@@ -1016,5 +1017,493 @@ describe("useMobileColumns（複数カラム表示での表示位置の維持）
     expect(byId["col-a"]).toEqual(before["col-a"]);
     expect(byId["col-b"]).toEqual(before["col-b"]);
     expect(order[order.length - 1]).toBe("col-b");
+  });
+
+  /** 3カラムを2列表示し、右側の B を選択した状態にする */
+  async function selectRightColumnOfThree() {
+    useAppStore.setState({ columns: [colA, colB, colC] });
+    const rendered = setup();
+    await show(rendered.result, "col-a");
+    await act(async () => {
+      await rendered.result.current.selectColumn("col-b");
+    });
+    mockInvoke.mockClear();
+    return rendered;
+  }
+
+  it("右側のカラムを選択した後に配置し直しても表示中のカラムの組は変わらない", async () => {
+    const originalWidth = window.innerWidth;
+    const { result } = await selectRightColumnOfThree();
+    try {
+      // 表示列数（2列）は変わらないまま画面サイズだけ変える
+      Object.defineProperty(window, "innerWidth", {
+        configurable: true,
+        value: 800,
+      });
+      await act(async () => {
+        await result.current.setActiveColumn("col-b", {
+          keepWindow: "sameCount",
+        });
+      });
+
+      const { byId } = lastBounds();
+      expect(visibleIds()).toEqual(["col-a", "col-b"]);
+      expect(byId["col-a"].x).toBe(0);
+      expect(byId["col-b"].x).toBe(400);
+    } finally {
+      Object.defineProperty(window, "innerWidth", {
+        configurable: true,
+        value: originalWidth,
+      });
+    }
+  });
+
+  it("ダイアログを閉じた後の配置し直しでも表示中のカラムの組は変わらない", async () => {
+    const { result } = await selectRightColumnOfThree();
+    // ダイアログ表示中は全カラムを画面外へ退避する
+    for (const [columnId, b] of Object.entries(
+      mobileLayoutForViewport(useAppStore.getState().columns, null),
+    )) {
+      await invoke(IPC_COMMANDS.RESIZE_COLUMN_WEBVIEW, {
+        bounds: { columnId, ...b },
+      });
+    }
+    expect(visibleIds()).toEqual([]);
+    mockInvoke.mockClear();
+
+    await act(async () => {
+      await result.current.setActiveColumn("col-b", {
+        keepWindow: "sameCount",
+      });
+    });
+
+    const { byId } = lastBounds();
+    expect(visibleIds()).toEqual(["col-a", "col-b"]);
+    expect(byId["col-a"].x).toBe(0);
+    expect(byId["col-b"].x).toBeGreaterThan(0);
+  });
+
+  it("配置し直しで表示列数が変わる場合はアクティブカラム基準で表示位置が決まる", async () => {
+    const { result } = setup();
+    await show(result, "col-a");
+    await act(async () => {
+      await result.current.selectColumn("col-b");
+    });
+    useAppStore.setState({
+      globalSettings: {
+        ...useAppStore.getState().globalSettings,
+        mobileColumnCount: 3,
+      },
+    });
+    mockInvoke.mockClear();
+
+    await act(async () => {
+      await result.current.setActiveColumn("col-b", {
+        keepWindow: "sameCount",
+      });
+    });
+
+    expect(visibleIds()).toEqual(["col-b", "col-c", "col-d"]);
+  });
+});
+
+describe("useMobileColumns（複数カラム表示フラグのネイティブ同期）", () => {
+  const originalWidth = window.innerWidth;
+  const setWidth = (width: number) =>
+    Object.defineProperty(window, "innerWidth", {
+      value: width,
+      configurable: true,
+      writable: true,
+    });
+  const ACTIVE = IPC_COMMANDS.SET_MOBILE_MEDIA_POPUP_ACTIVE;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    resetColumnBuildRegistry();
+    resetMobileMediaPopupSync();
+    mockInvoke.mockResolvedValue(undefined);
+    mockResolveColumnDataDirectory.mockImplementation(
+      async (column, accounts) =>
+        accounts.find((a) => a.id === column.accountId)?.dataDirectory,
+    );
+    localStorage.clear();
+    setWidth(1000);
+    useAppStore.setState({
+      accounts: [account1, account2],
+      columns: [column1, column2],
+      globalSettings: {
+        ...DEFAULT_GLOBAL_SETTINGS,
+        mobileTwoColumnEnabled: true,
+        mobileColumnCount: 2,
+      },
+      isLoaded: true,
+      isMobile: true,
+      topBarExpanded: false,
+      profileApiSupported: true,
+    });
+  });
+
+  afterEach(() => {
+    setWidth(originalWidth);
+  });
+
+  function setup() {
+    const dialogOpenRef = { current: false };
+    const recreateRef = { current: null };
+    return renderHook(() => useMobileColumns(dialogOpenRef, recreateRef));
+  }
+
+  /** set_mobile_media_popup_active に送られた active の履歴 */
+  function activeCalls() {
+    return mockInvoke.mock.calls
+      .filter((c) => c[0] === ACTIVE)
+      .map((c) => (c[1] as { active: boolean }).active);
+  }
+
+  it("表示列数が2列から1列に変わると各カラムのポップアップ表示が無効に切り替わる", async () => {
+    const { result } = setup();
+    await act(async () => {
+      await result.current.setActiveColumn("col-1");
+    });
+    expect(activeCalls()).toEqual([true]);
+
+    setWidth(500);
+    await act(async () => {
+      await result.current.setActiveColumn("col-1");
+    });
+
+    expect(activeCalls()).toEqual([true, false]);
+  });
+
+  it("表示列数が1列から2列に変わると各カラムのポップアップ表示が有効に切り替わる", async () => {
+    setWidth(500);
+    const { result } = setup();
+    await act(async () => {
+      await result.current.setActiveColumn("col-1");
+    });
+    expect(activeCalls()).toEqual([false]);
+
+    setWidth(1000);
+    await act(async () => {
+      await result.current.setActiveColumn("col-1");
+    });
+
+    expect(activeCalls()).toEqual([false, true]);
+  });
+
+  it("表示列数が変わらないときは再通知しない", async () => {
+    const { result } = setup();
+    await act(async () => {
+      await result.current.setActiveColumn("col-1");
+    });
+    await act(async () => {
+      await result.current.setActiveColumn("col-2");
+    });
+
+    expect(activeCalls()).toEqual([true]);
+  });
+
+  it("登録カラムが1つだけなら複数列設定でも無効を通知する", async () => {
+    useAppStore.setState({ columns: [column1] });
+    const { result } = setup();
+    await act(async () => {
+      await result.current.setActiveColumn("col-1");
+    });
+
+    expect(activeCalls()).toEqual([false]);
+  });
+
+  it("デスクトップでは複数カラム表示フラグを通知しない", async () => {
+    useAppStore.setState({ isMobile: false });
+    const { result } = setup();
+    await act(async () => {
+      await result.current.setActiveColumn("col-1");
+    });
+
+    expect(activeCalls()).toEqual([]);
+  });
+
+  it("起動時の復元ではカラム作成より先に複数カラム表示フラグを通知する", async () => {
+    const { result } = setup();
+    await act(async () => {
+      await result.current.restoreMobileColumns(
+        [column1, column2],
+        [account1, account2],
+      );
+    });
+
+    const names = mockInvoke.mock.calls.map((c) => c[0]);
+    const syncIdx = names.indexOf(ACTIVE);
+    const createIdx = names.indexOf(IPC_COMMANDS.CREATE_COLUMN_WEBVIEW);
+    expect(activeCalls()).toEqual([true]);
+    expect(syncIdx).toBeGreaterThanOrEqual(0);
+    expect(createIdx).toBeGreaterThan(syncIdx);
+  });
+});
+
+describe("useMobileColumns（指で操作したカラムの選択）", () => {
+  const mk = (id: string, order: number, accountId = "acc-1"): Column => ({
+    ...column1,
+    id,
+    accountId,
+    order,
+    gridCol: order + 1,
+  });
+  const colA = mk("col-a", 0);
+  const colB = mk("col-b", 1, "acc-2");
+  const colC = mk("col-c", 2);
+  const originalWidth = window.innerWidth;
+  const setWidth = (width: number) =>
+    Object.defineProperty(window, "innerWidth", {
+      configurable: true,
+      value: width,
+    });
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    resetColumnBuildRegistry();
+    resetMobileMediaPopupSync();
+    capturedCallbacks.clear();
+    mockInvoke.mockResolvedValue(undefined);
+    mockResolveColumnDataDirectory.mockImplementation(
+      async (column, accounts) =>
+        accounts.find((a) => a.id === column.accountId)?.dataDirectory,
+    );
+    localStorage.clear();
+    setWidth(800);
+    useAppStore.setState({
+      accounts: [account1, account2],
+      columns: [colA, colB, colC],
+      globalSettings: {
+        ...DEFAULT_GLOBAL_SETTINGS,
+        mobileTwoColumnEnabled: true,
+        mobileColumnCount: 2,
+      },
+      isLoaded: true,
+      isMobile: true,
+      topBarExpanded: false,
+      profileApiSupported: true,
+    });
+  });
+
+  afterEach(() => {
+    setWidth(originalWidth);
+  });
+
+  /** 非同期の切り替え処理（Cookie 切替と表示位置の更新）の完了を待つ */
+  const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+  async function touch(columnId: string) {
+    await act(async () => {
+      capturedCallbacks.get(IPC_EVENTS.MOBILE_COLUMN_TOUCHED)?.({
+        payload: columnId,
+      });
+      await flush();
+    });
+  }
+
+  function resizeCalls() {
+    return mockInvoke.mock.calls
+      .filter((c) => c[0] === IPC_COMMANDS.RESIZE_COLUMN_WEBVIEW)
+      .map(
+        (c) =>
+          (
+            c[1] as {
+              bounds: {
+                columnId: string;
+                x: number;
+                y: number;
+                width: number;
+                height: number;
+              };
+            }
+          ).bounds,
+      );
+  }
+
+  const boundsById = () =>
+    Object.fromEntries(resizeCalls().map((b) => [b.columnId, b]));
+
+  const cookieAccounts = () =>
+    mockInvoke.mock.calls
+      .filter((c) => c[0] === IPC_COMMANDS.SET_COLUMN_COOKIES)
+      .map((c) => (c[1] as { accountId: string }).accountId);
+
+  /** A,B を2列表示し、A を選択中にする */
+  async function showColumnA(dialogOpen = false) {
+    const rendered = renderMobileColumns(dialogOpen);
+    await act(async () => {
+      await rendered.result.current.setActiveColumn("col-a");
+    });
+    const before = boundsById();
+    mockInvoke.mockClear();
+    return { ...rendered, before };
+  }
+
+  it("通知されたカラムが選択中になり配置は変わらない", async () => {
+    const { result, before } = await showColumnA();
+
+    await touch("col-b");
+
+    expect(result.current.activeColumnId).toBe("col-b");
+    expect(boundsById()).toEqual(before);
+  });
+
+  it("切り替え後のスワイプ領域のダブルタップは切り替え後のカラムを更新する", async () => {
+    await showColumnA();
+    await touch("col-b");
+    mockInvoke.mockClear();
+
+    await act(async () => {
+      capturedCallbacks.get(IPC_EVENTS.MOBILE_SWIPE_DOUBLE_TAP)?.({
+        payload: "",
+      });
+      await flush();
+    });
+
+    expect(mockInvoke).toHaveBeenCalledWith(IPC_COMMANDS.EVAL_IN_WEBVIEW, {
+      label: "column-col-b",
+      script: WEBVIEW_SCRIPTS.SCROLL_TOP_AND_RELOAD,
+    });
+  });
+
+  it("切り替え後のスワイプは切り替え後のカラムを起点にする", async () => {
+    const { result } = await showColumnA();
+    await touch("col-b");
+
+    await act(async () => {
+      capturedCallbacks.get(IPC_EVENTS.MOBILE_SWIPE_NAVIGATE)?.({
+        payload: "left",
+      });
+      await flush();
+    });
+
+    expect(result.current.activeColumnId).toBe("col-c");
+  });
+
+  it("切り替え後の選択は画面の再読み込み後に引き継がれる", async () => {
+    const first = await showColumnA();
+    await touch("col-b");
+    first.unmount();
+
+    const { result } = renderMobileColumns();
+    await act(async () => {
+      await result.current.restoreMobileColumns(
+        useAppStore.getState().columns,
+        useAppStore.getState().accounts,
+      );
+    });
+
+    expect(result.current.activeColumnId).toBe("col-b");
+  });
+
+  it("選択中カラムの通知を受けても何も変わらない", async () => {
+    const { result } = await showColumnA();
+
+    await touch("col-a");
+
+    expect(result.current.activeColumnId).toBe("col-a");
+    expect(resizeCalls()).toEqual([]);
+  });
+
+  it("ダイアログが開いている間の通知は無視する", async () => {
+    const { result, dialogOpenRef } = await showColumnA();
+    dialogOpenRef.current = true;
+
+    await touch("col-b");
+
+    expect(result.current.activeColumnId).toBe("col-a");
+    expect(resizeCalls()).toEqual([]);
+  });
+
+  it("表示中でないカラムや存在しないカラムの通知は無視する", async () => {
+    const { result } = await showColumnA();
+
+    await touch("col-c");
+    await touch("col-unknown");
+    await touch("");
+
+    expect(result.current.activeColumnId).toBe("col-a");
+    expect(resizeCalls()).toEqual([]);
+  });
+
+  it("削除済みカラムの通知は無視する", async () => {
+    const { result } = await showColumnA();
+    useAppStore.setState({ columns: [colA, colC] });
+
+    await touch("col-b");
+
+    expect(result.current.activeColumnId).toBe("col-a");
+    expect(resizeCalls()).toEqual([]);
+  });
+
+  it("切り替え後は戻る操作の対象が切り替え後のカラムになる", async () => {
+    await showColumnA();
+
+    await touch("col-b");
+
+    // ネイティブの戻る操作の対象は、最後に表示したカラムで決まる
+    const shown = resizeCalls().filter((b) => b.x >= 0);
+    expect(shown[shown.length - 1].columnId).toBe("col-b");
+  });
+
+  /** 指定コマンドの最初の呼び出しを、手動で解決するまで保留にする */
+  function holdFirst(command: string) {
+    const held: { release?: () => void } = {};
+    let used = false;
+    mockInvoke.mockImplementation((cmd: string) => {
+      if (cmd === command && !used) {
+        used = true;
+        return new Promise<void>((resolve) => {
+          held.release = resolve;
+        });
+      }
+      return Promise.resolve(undefined);
+    });
+    return held;
+  }
+
+  it.each([
+    ["カラム作成中", IPC_COMMANDS.CREATE_COLUMN_WEBVIEW],
+    ["Cookie 設定中", IPC_COMMANDS.SET_COLUMN_COOKIES],
+    ["表示位置の反映中", IPC_COMMANDS.RESIZE_COLUMN_WEBVIEW],
+  ])(
+    "起動時の復元中に切り替えた選択は復元完了で上書きされない（%s）",
+    async (_timing, command) => {
+      const held = holdFirst(command);
+      const { result } = renderMobileColumns();
+      let restoring: Promise<void> | undefined;
+      await act(async () => {
+        restoring = result.current.restoreMobileColumns(
+          useAppStore.getState().columns,
+          useAppStore.getState().accounts,
+        );
+        await flush();
+      });
+      expect(held.release).toBeDefined();
+
+      await touch("col-b");
+      mockInvoke.mockClear();
+      await act(async () => {
+        held.release?.();
+        await restoring;
+        await flush();
+      });
+
+      expect(result.current.activeColumnId).toBe("col-b");
+      expect(localStorage.getItem(STORAGE_KEYS.ACTIVE_COLUMN_ID)).toBe("col-b");
+      // 通知の後に、元の選択カラムの Cookie を設定し直さない
+      expect(cookieAccounts()).not.toContain("acc-1");
+      // 復元の終了時点で最後に表示したのは切り替え後のカラム
+      const shown = resizeCalls().filter((b) => b.x >= 0);
+      expect(shown[shown.length - 1]?.columnId).toBe("col-b");
+    },
+  );
+
+  it("desktop（isMobile=false）ではmobile-column-touchedイベントを購読しない", () => {
+    useAppStore.setState({ isMobile: false });
+    renderMobileColumns();
+
+    expect(capturedCallbacks.has(IPC_EVENTS.MOBILE_COLUMN_TOUCHED)).toBe(false);
   });
 });

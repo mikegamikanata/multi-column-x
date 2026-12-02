@@ -272,7 +272,7 @@ Object.assign(window.MCX_DATA.flows, {
       {
         from: "kt",
         to: "br",
-        label: "JNI コールバック（スワイプ・ポップアップ閉じる等）",
+        label: "JNI コールバック（スワイプ・カラム操作・ポップアップ閉じる等）",
         kind: "event",
         detail:
           "<p>Kotlin → Rust のコールバックは保持済みの AppHandle で <code>emit</code>（<code>mobile-swipe-navigate</code> など）に変換され、React が listen する。</p>",
@@ -559,6 +559,17 @@ Object.assign(window.MCX_DATA.catalogs, {
         caller: "メイン",
         detail:
           "<p>引数 <code>direction</code>（'left' | 'right'）。React が実際に遷移を決定したときのみ呼ぶ。</p>",
+        files: ["src-tauri/src/commands/webview/mod.rs"],
+      },
+      {
+        name: "set_mobile_media_popup_active",
+        summary:
+          "複数カラム表示中か（メディアのポップアップの有効条件）をネイティブへ通知する",
+        area: "モバイル UI",
+        platform: "共通（Android のみ実動作）",
+        caller: "メイン",
+        detail:
+          "<p>引数 <code>active</code>。Android は JNI で <code>MainActivity.setMediaPopupActive</code> を呼び、Kotlin が全カラムへ配布する（Rust に状態は持たない）。desktop は no-op。</p>",
         files: ["src-tauri/src/commands/webview/mod.rs"],
       },
       {
@@ -884,6 +895,14 @@ Object.assign(window.MCX_DATA.catalogs, {
         source: "android_bridge.rs（JNI）",
         listener: "React",
         detail: "<p>戻るボタン等で Kotlin から通知される。</p>",
+        files: ["src-tauri/src/android_bridge.rs"],
+      },
+      {
+        name: "mobile-column-touched",
+        summary: "指で操作されたカラム（Android）",
+        source: "android_bridge.rs（JNI）",
+        listener: "React",
+        detail: "<p>payload はカラム ID（ラベルの column- を除いた値）。</p>",
         files: ["src-tauri/src/android_bridge.rs"],
       },
       {

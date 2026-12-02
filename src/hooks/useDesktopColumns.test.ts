@@ -278,6 +278,23 @@ describe("useDesktopColumns", () => {
     expect(resizeCalls).toHaveLength(2);
   });
 
+  it("モバイルの配置し直しは表示列数が変わらない限り表示中のカラムの組を保つよう指定する", async () => {
+    useAppStore.setState({ isMobile: true });
+    const setActiveColumn = vi.fn().mockResolvedValue(undefined);
+    const { result } = renderDesktopColumns({
+      activeColumnId: "col-2",
+      setActiveColumn,
+    });
+
+    await act(async () => {
+      await result.current.recalculateAllBounds();
+    });
+
+    expect(setActiveColumn).toHaveBeenCalledExactlyOnceWith("col-2", {
+      keepWindow: "sameCount",
+    });
+  });
+
   it("デスクトップで全カラムを再配置するとスクロール位置を考慮したx座標になる", async () => {
     const containerRef = makeContainerRef(900);
     const scrollbarRef = makeScrollbarRef(50);

@@ -183,7 +183,7 @@ Object.assign(window.MCX_DATA.flows, {
         to: "pop",
         label: "build_popup_init_script を付けて生成",
         detail:
-          "<p>ポップアップには popup_toolbar と popup_video_autoplay が注入されます（アカウント一覧・現在のアカウント・対象 href・Esc 設定・言語を window 変数として埋め込む）。</p>",
+          "<p>ポップアップには popup_toolbar_space・popup_toolbar・popup_video_autoplay が注入されます（アカウント一覧・現在のアカウント・対象 href・Esc 設定・言語を window 変数として埋め込む）。</p>",
         files: ["src-tauri/src/inject/mod.rs"],
       },
     ],
@@ -611,7 +611,7 @@ Object.assign(window.MCX_DATA.catalogs, {
       {
         name: "mobile_area_hide.ts",
         summary:
-          "モバイル幅レイアウトの TopNavBar・#layers 配下の投稿ボタン/ヘッダー要素の個別非表示。applyLayersHide を公開。",
+          "モバイル幅レイアウトの TopNavBar・#layers 配下の投稿ボタン/ヘッダー要素の個別非表示。applyLayersHide を公開。広い幅から狭い幅へ切り替えた後に残る header と main の横並びも CSS で縦並びに補正する。",
         enable:
           "is_mobile のとき連結。hideHeaderEnabled / hideTweetInputEnabled を参照",
         target: "カラム",
@@ -636,10 +636,11 @@ Object.assign(window.MCX_DATA.catalogs, {
       {
         name: "image_popup.ts",
         summary:
-          "画像/動画リンクのクリックを傍受して open_popup_window でポップアップ表示。",
-        enable: "imagePopupEnabled / videoPopupEnabled（undefined は有効扱い）",
+          "画像/動画リンクのクリックを傍受して open_popup_window でポップアップ表示。Android はブリッジ __mcxMediaPopupBridge 経由で、複数カラム表示中のみ（動画サムネイルのタップも横取り）。",
+        enable:
+          "imagePopupEnabled / videoPopupEnabled（undefined は有効扱い）。Android は加えて mediaPopupRequiresMultiColumn・ブリッジ・__mcxMultiColumnActive",
         target: "カラム",
-        platform: "desktop のみ",
+        platform: "desktop / Android（複数カラム表示中のみ）",
         test: "あり（+ プロパティ）",
         kind: "ポップアップ・操作",
         files: [
@@ -729,6 +730,20 @@ Object.assign(window.MCX_DATA.catalogs, {
         ],
       },
       {
+        name: "popup_toolbar_space.ts",
+        summary:
+          "ツールバーはページに重ねて描画するため、その高さ分だけページ下端を空ける。下端付近の fixed / sticky 要素に印を付けて持ち上げ、X 以外のページでは末尾に余白も足す。DOM の変化・アニメーション終了・resize で再判定する。",
+        enable: "ツールバーを表示したときに popup_toolbar が呼び出す",
+        target: "ポップアップ / コンポーズ",
+        platform: "共通",
+        test: "あり",
+        kind: "ポップアップ専用",
+        files: [
+          INJ + "popup_toolbar_space.ts",
+          INJ + "popup_toolbar_space.test.ts",
+        ],
+      },
+      {
         name: "popup_video_autoplay.ts",
         summary:
           "動画ポップアップ（href に /video/ を含む）で動画を自動再生。初期表示は playButton のみで、click 後に X が video を生成して再生する。拒否されたらミュートで再試行。",
@@ -759,7 +774,8 @@ Object.assign(window.MCX_DATA.catalogs, {
         name: "open_popup_window",
         from: "image_popup.ts / video_long_press_menu.ts",
         summary: "メディアをポップアップで開く",
-        android: "（要確認）",
+        android:
+          "__mcxMediaPopupBridge（openMediaPopup → MediaPopupBridge → AppBridge.onMediaPopupRequest → open_media_popup_from_android）。複数カラム表示中のみ",
       },
       {
         name: "open_link_popup_window",
@@ -920,7 +936,7 @@ Object.assign(window.MCX_DATA.details, {
     layer: "inject",
     summary:
       "ページ種別ごとの更新方式の違いを吸収し、新着投稿を判定して件数を報告する。",
-    body: "<p><b>更新方式</b>はページ種別で異なります: 検索・通知は『下へスクロール→60ms後に先頭へ戻す』往復、おすすめ/リストはタブの再クリック、フォロー中は focus + 新着ボタンのクリック、リスト詳細は対象外。距離・待ち時間は X の挙動に依存する実測値なので、変更時は再計測が必要です。</p><p><b>新着判定</b>は『見たことのある最大の status ID より新しい ID が現れたとき』（通知ページは time[datetime] の最大値）。おすすめのように表示が入れ替わるタイムラインの誤報告を避ける設計です。</p><p>通知・検索では scroll と DOM 変化を常時監視し、X のポーリングで先頭がずれたら補正します。共有ハブを使わないのは、描画されないカラムで止まるのを避けるためです。</p><p>公開 API: <code>triggerReload(scrollToTop?)</code>（自動更新は引数なし＝ユーザーがスクロール中は何もしない／手動更新は true）。</p>",
+    body: "<p><b>更新方式</b>はページ種別で異なります: 通知は表示状態を一時的に hidden→visible へ差し替えて visibilitychange を発火（triggerVisibilityRefresh）、検索はタイムライン根元（セルの親〜section 直下の祖先）の getBoundingClientRect を一時的に上へずらして scroll を発火し、100ms 後に戻して再発火（triggerSearchShiftRefresh）します。どちらも画面はスクロールしません。検索でセルや枠が見つからないときだけ従来の『下へスクロール→先頭へ戻す』往復に退避します。おすすめ/リストはタブの再クリック、フォロー中は focus + 新着ボタンのクリック、リスト詳細は対象外。いずれも X の内部動作（仮想リストの先頭付近判定・表示状態の通知）に依存する実測ベースの方式なので、X の更新で効かなくなる可能性があり、変更時・リリース前に実機で確認が必要です。差し替えは必ず元へ戻し、常時監視の対象（通知・検索）は更新方式とは別です。</p><p><b>新着判定</b>は『見たことのある最大の status ID より新しい ID が現れたとき』（通知ページは time[datetime] の最大値）。おすすめのように表示が入れ替わるタイムラインの誤報告を避ける設計です。</p><p>通知・検索では scroll と DOM 変化を常時監視し、X のポーリングで先頭がずれたら補正します。共有ハブを使わないのは、描画されないカラムで止まるのを避けるためです。</p><p>公開 API: <code>triggerReload(scrollToTop?)</code>（自動更新は引数なし＝ユーザーがスクロール中は何もしない／手動更新は true）。</p>",
     files: ["src-tauri/src/inject/_src/auto_reload.ts"],
     docs: [NOTES],
     related: ["inject.rtlr", "inject.hub-dom"],
@@ -958,6 +974,7 @@ Object.assign(window.MCX_DATA.details, {
     body: "<p>起動時に Rust が埋めた <code>__mcxAccounts</code> / <code>__mcxCurrentAccountId</code> / <code>__mcxTargetHref</code> / <code>__mcxEscCloseEnabled</code> を読みます。Rust への経路は desktop が <code>invoke</code>、Android が <code>__mcxPopupBridge.postMessage</code>。動画ダウンロード進捗は <code>listen('video-download-progress')</code> で受けます。公式設定のホワイトリストキーは <code>src/constants/ipc.ts</code> の <code>OFFICIAL_SETTINGS_WHITELIST_KEYS</code> と同値を保つ必要があります（import 不可のため重複定義）。</p>",
     files: [
       "src-tauri/src/inject/_src/popup_toolbar.ts",
+      "src-tauri/src/inject/_src/popup_toolbar_space.ts",
       "src-tauri/gen/android/app/src/main/java/com/natsuyasai/multicolumnx/PopupSessionBridge.kt",
     ],
     related: ["inject.tauri-ipc", "inject.android-bridge"],
@@ -1018,13 +1035,14 @@ Object.assign(window.MCX_DATA.details, {
     layer: "android",
     summary:
       "Android のカラム/ポップアップは Tauri IPC が無いため、ネイティブが公開する postMessage ブリッジを使う。",
-    body: "<p>公開名: <code>__mcxPopupBridge</code>（ポップアップのアカウント切替・閉じる・公式設定）、<code>__mcxVideoDownloadBridge</code>（動画ダウンロード）、<code>__mcxApiRateLimitBridge</code>（レート制限）。JS は <code>postMessage(JSON.stringify({ type, … }))</code> を送ります。</p><p>セキュリティ: <code>addJavascriptInterface</code> はオリジン制約が無く任意のオリジンから呼べるため使わず、オリジンを x.com / twitter.com 系に限定できる <code>addWebMessageListener</code> を使います（メインフレームのみ、コールバック内でもオリジンを二重チェック。端末が非対応ならブリッジ自体を公開しない）。</p>",
+    body: "<p>公開名: <code>__mcxPopupBridge</code>（ポップアップのアカウント切替・閉じる・公式設定）、<code>__mcxVideoDownloadBridge</code>（動画ダウンロード）、<code>__mcxApiRateLimitBridge</code>（レート制限）、<code>__mcxMediaPopupBridge</code>（複数カラム表示中のメディアのポップアップ要求）。JS は <code>postMessage(JSON.stringify({ type, … }))</code> を送ります。</p><p>セキュリティ: <code>addJavascriptInterface</code> はオリジン制約が無く任意のオリジンから呼べるため使わず、オリジンを x.com / twitter.com 系に限定できる <code>addWebMessageListener</code> を使います（メインフレームのみ、コールバック内でもオリジンを二重チェック。端末が非対応ならブリッジ自体を公開しない）。</p>",
     files: [
       "src-tauri/gen/android/app/src/main/java/com/natsuyasai/multicolumnx/MainActivity.kt",
       "src-tauri/gen/android/app/src/main/java/com/natsuyasai/multicolumnx/BridgeOrigins.kt",
       "src-tauri/gen/android/app/src/main/java/com/natsuyasai/multicolumnx/PopupSessionBridge.kt",
       "src-tauri/gen/android/app/src/main/java/com/natsuyasai/multicolumnx/VideoDownloadRequestBridge.kt",
       "src-tauri/gen/android/app/src/main/java/com/natsuyasai/multicolumnx/ApiRateLimitBridge.kt",
+      "src-tauri/gen/android/app/src/main/java/com/natsuyasai/multicolumnx/MediaPopupBridge.kt",
     ],
     docs: ["../development/android-notes.md"],
     related: ["inject.tauri-ipc"],

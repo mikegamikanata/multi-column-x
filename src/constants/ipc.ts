@@ -62,6 +62,7 @@ export const IPC_COMMANDS = {
   // モバイルスワイプバー（ネイティブオーバーレイ）
   UPDATE_MOBILE_SWIPE_BAR: "update_mobile_swipe_bar",
   FLASH_MOBILE_SWIPE_BAR: "flash_mobile_swipe_bar",
+  SET_MOBILE_MEDIA_POPUP_ACTIVE: "set_mobile_media_popup_active",
 
   // アプリ自動更新（Android APK）
   INSTALL_APK_UPDATE: "install_apk_update",
@@ -112,6 +113,8 @@ export const IPC_EVENTS = {
   MOBILE_SWIPE_PROGRESS: "mobile-swipe-progress",
   /** モバイルスワイプバーのダブルタップ確定通知（Android JNI → TS listen）payloadなし */
   MOBILE_SWIPE_DOUBLE_TAP: "mobile-swipe-double-tap",
+  /** モバイルのカラムを指で操作した通知（Android JNI → TS listen）payload=columnId */
+  MOBILE_COLUMN_TOUCHED: "mobile-column-touched",
   /** 公式設定ページのスナップショット取得通知（inject script invoke → TS listen）{ accountId, snapshot } */
   WEBVIEW_OFFICIAL_SETTINGS_CAPTURED: "webview-official-settings-captured",
   /** 公式設定ポップアップが実際に閉じられた通知（Rust emit → TS listen）。アカウント切替は含まない */

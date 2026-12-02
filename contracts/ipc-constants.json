@@ -40,6 +40,7 @@
     "report_official_settings",
     "update_mobile_swipe_bar",
     "flash_mobile_swipe_bar",
+    "set_mobile_media_popup_active",
     "install_apk_update",
     "check_media_codec_support",
     "download_and_enable_h264",
@@ -59,6 +60,7 @@
     "MOBILE_SWIPE_NAVIGATE": "mobile-swipe-navigate",
     "MOBILE_SWIPE_PROGRESS": "mobile-swipe-progress",
     "MOBILE_SWIPE_DOUBLE_TAP": "mobile-swipe-double-tap",
+    "MOBILE_COLUMN_TOUCHED": "mobile-column-touched",
     "WEBVIEW_OFFICIAL_SETTINGS_CAPTURED": "webview-official-settings-captured",
     "OFFICIAL_SETTINGS_POPUP_CLOSED": "official-settings-popup-closed"
   },

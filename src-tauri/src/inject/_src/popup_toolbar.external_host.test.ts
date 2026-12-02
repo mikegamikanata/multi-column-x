@@ -2,7 +2,7 @@
 // ポップアップが X 系以外のホストを表示している状態を検証する。
 // アカウント一覧の取り扱いは popup_toolbar.test.ts（jsdom URL は https://x.com/ 固定）で
 // 検証済みのため、このファイルでは「X 以外のホストでのツールバー表示」に絞る。
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 // 画面文言の共有ハブ（window.__mcxI18n）を読み込む（日本語固定の既定言語で従来の文言を検証する）
 import "./i18n";
 
@@ -30,6 +30,24 @@ describe("inject/popup_toolbar のX以外のホストでの表示", () => {
     window.__mcxTargetHref = "";
     window.__mcxEscCloseEnabled = false;
     delete window.__mcxPopupBridge;
+  });
+
+  // 残したままだと、以降の再 import でも領域確保が呼ばれてしまう。
+  afterEach(() => {
+    delete window.__mcxReserveToolbarSpace;
+  });
+
+  it("X以外のページで下部バーを表示すると、末尾の余白も指定して高さ40pxの領域を空ける", async () => {
+    const reserveMock = vi.fn(() => () => undefined);
+    window.__mcxReserveToolbarSpace = reserveMock;
+
+    await importToolbar();
+
+    expect(reserveMock).toHaveBeenCalledWith(
+      document.getElementById("tv-popup-toolbar"),
+      40,
+      true,
+    );
   });
 
   it("アカウントが2件登録されている状態でX以外のページが読み込まれてもツールバーは表示される", async () => {

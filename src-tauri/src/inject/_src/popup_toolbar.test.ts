@@ -1118,6 +1118,100 @@ describe("inject/popup_toolbar の動画ダウンロード進捗イベント受�
   });
 });
 
+describe("inject/popup_toolbar の下端の領域確保", () => {
+  const originalLocation = window.location;
+
+  function openPage(url: string): void {
+    Object.defineProperty(window, "location", {
+      configurable: true,
+      value: new URL(url),
+    });
+  }
+
+  beforeEach(() => {
+    window.__TAURI__ = { core: { invoke: tauriInvokeMock } };
+    window.__mcxAccounts = accounts;
+    window.__mcxCurrentAccountId = "acc1";
+    window.__mcxTargetHref = "";
+    window.__mcxEscCloseEnabled = false;
+    delete window.__mcxPopupBridge;
+    openPage("https://x.com/home");
+  });
+
+  // 残したままだと、以降の再 import でも領域確保が呼ばれてしまう。
+  afterEach(() => {
+    delete window.__mcxReserveToolbarSpace;
+    Object.defineProperty(window, "location", {
+      configurable: true,
+      value: originalLocation,
+    });
+  });
+
+  it("Xのページで下部バーを表示すると、末尾の余白なしで高さ40pxの領域を空ける", async () => {
+    const reserveMock = vi.fn(() => () => undefined);
+    window.__mcxReserveToolbarSpace = reserveMock;
+
+    await importToolbar();
+
+    expect(reserveMock).toHaveBeenCalledTimes(1);
+    expect(reserveMock).toHaveBeenCalledWith(
+      document.getElementById("tv-popup-toolbar"),
+      40,
+      false,
+    );
+  });
+
+  it("twitter.comとそのサブドメインのページでも末尾の余白は指定しない", async () => {
+    for (const url of [
+      "https://twitter.com/home",
+      "https://mobile.twitter.com/home",
+    ]) {
+      openPage(url);
+      window.__mcxAccounts = accounts;
+      const reserveMock = vi.fn(() => () => undefined);
+      window.__mcxReserveToolbarSpace = reserveMock;
+
+      await importToolbar();
+
+      expect(reserveMock).toHaveBeenCalledWith(
+        document.getElementById("tv-popup-toolbar"),
+        40,
+        false,
+      );
+    }
+  });
+
+  it("アカウントが登録されていないときは下端の領域を空ける処理を呼ばない", async () => {
+    window.__mcxAccounts = [];
+    const reserveMock = vi.fn(() => () => undefined);
+    window.__mcxReserveToolbarSpace = reserveMock;
+
+    await importToolbar();
+
+    expect(reserveMock).not.toHaveBeenCalled();
+  });
+
+  it("バーを表示しないページは何も変えない", async () => {
+    // X のページはそもそも末尾の余白を足さないため、余白を足すホストで確認する。
+    openPage("https://example.com/");
+    window.__mcxAccounts = [];
+    const el = document.createElement("div");
+    el.style.cssText = "position: fixed; bottom: 0";
+    document.body.appendChild(el);
+    vi.resetModules();
+    await import("./popup_toolbar_space");
+
+    await importToolbar();
+
+    expect(getComputedStyle(el).bottom).toBe("0px");
+    const styles = Array.from(document.querySelectorAll("style"))
+      .map((style) => style.textContent)
+      .join("\n");
+    expect(styles).not.toContain("body::after");
+    el.remove();
+  });
+});
+
 /** かな・カタカナ・漢字を1文字でも含むか（英語表示の検証用） */
 function containsJapanese(text: string): boolean {
   return /[\u3040-\u30ff\u4e00-\u9fff]/.test(text);
