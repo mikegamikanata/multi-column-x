@@ -61,25 +61,71 @@ inject の自前 UI 文言（ポップアップで開くメニュー、ヘッダ
 
 ## 自動更新（`auto_reload.ts`）の更新方式と新着判定
 
-対象: `src-tauri/src/inject/_src/auto_reload.ts`（`triggerReload`）と、呼び出し側の `src/`（`useAutoReload` / `App.tsx` の `handleReload` など）。X の DOM は変わりやすく、以下は 2026-09-20 に実 X（Chrome・ログイン済み）で計測した結果に基づく。
+対象: `src-tauri/src/inject/_src/auto_reload.ts`（`triggerReload`）と、呼び出し側の `src/`（`useAutoReload` / `App.tsx` の `handleReload` など）。X の DOM は変わりやすく、以下は 2026-09-20 に実 X（Chrome・ログイン済み）で計測した結果と、2026-12-01 に実アプリ（Windows / WebView2）で再計測した結果に基づく。
 
 ### 更新方式（ページ種別ごと）
 
-| ページ                                                               | 方式                                    | 補足                                                                                                                   |
-| -------------------------------------------------------------------- | --------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| 検索・通知（`/search`、`/notifications`、`/notifications/mentions`） | **スクロール往復**                      | 下へ `max(現在値, 250px と高さの 50% の大きい方)` → `setTimeout` 60ms → `scrollTop = 0`。先頭へ戻した後に X が取得する |
-| おすすめ・リストタブ（ホーム）                                       | 選択中タブの再クリック（`reselectTab`） | 再クリックだけで `HomeTimeline` / `ListLatestTweetsTimeline` が発火する（実測）                                        |
-| フォロー中                                                           | `focus` イベント＋新着ボタンのクリック  | タブ再クリックはドロップダウンが開くだけで取得できない                                                                 |
-| リスト詳細（`pageType: "list"`）                                     | **自動更新の対象外**                    | 軽い再取得の手段が無い。設定パネルの自動更新設定・カウントダウンも出さない（`isAutoReloadSupported`）                  |
+| ページ                                              | 方式                                           | 補足                                                                                                                                                                                                                    |
+| --------------------------------------------------- | ---------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 通知（`/notifications`、`/notifications/mentions`） | **表示状態の一時差し替え＋`visibilitychange`** | `document.visibilityState` / `hidden` を同一タスク内で hidden → visible に差し替えて `visibilitychange` を 2 回発火し、差し替えを元へ戻す。スクロールしない（`triggerVisibilityRefresh`）                               |
+| 検索（`/search`）                                   | **タイムライン根元の位置の一時的なずらし**     | セルの親〜`section` 直下の祖先の `getBoundingClientRect` を距離ぶん上へずらして `scroll` を発火 → 100ms 後に戻して再発火。スクロールしない（`triggerSearchShiftRefresh`）。セル／枠が無ければ従来のスクロール往復へ退避 |
+| おすすめ・リストタブ（ホーム）                      | 選択中タブの再クリック（`reselectTab`）        | 再クリックだけで `HomeTimeline` / `ListLatestTweetsTimeline` が発火する（実測）                                                                                                                                         |
+| フォロー中                                          | `focus` イベント＋新着ボタンのクリック         | タブ再クリックはドロップダウンが開くだけで取得できない                                                                                                                                                                  |
+| リスト詳細（`pageType: "list"`）                    | **自動更新の対象外**                           | 軽い再取得の手段が無い。設定パネルの自動更新設定・カウントダウンも出さない（`isAutoReloadSupported`）                                                                                                                   |
 
-スクロール往復の実測パラメータ（変更するときは必ず再計測すること）:
+従来のスクロール往復（`triggerScrollRoundtrip`。**検索で必要な要素が見つからないときの退避用に残る**方式。通知からは使わない）の実測パラメータ（変更するときは必ず再計測すること）:
 
-- 距離: **取得に必要な距離はビューポート高さの約 21〜24%**（固定値ではない）。実測: Chrome（高さ 594px）で 120px は取得なし・140px は取得あり、実アプリの検索カラム（WebView2、高さ 1424px）で 250px・300px は取得なし・350px 以上は取得あり。固定の 250px では背の高いカラムで届かず更新されなかった（2026-09-20 に実アプリで再現・修正）。現在は `max(250px, ビューポート高さ × 0.5)`（実カラムで 712px が 2/2 取得）。通知カラムも同じ距離で動く（実アプリの通知カラムで、高さ 416px は `triggerReload()` の約 105ms 後に取得。CDP でビューポートを 1424px に上書きすると 250px は取得なし・712px は取得あり。「何もしない」コントロールは 0 件で、X の 30 秒ポーリングとは区別できている）。
+- 距離: **取得に必要な距離はビューポート高さの約 21〜24%**（固定値ではない）。実測: Chrome（高さ 594px）で 120px は取得なし・140px は取得あり、実アプリの検索カラム（WebView2、高さ 1424px）で 250px・300px は取得なし・350px 以上は取得あり。固定の 250px では背の高いカラムで届かず更新されなかった（2026-09-20 に実アプリで再現・修正）。現在は `max(250px, ビューポート高さ × 0.5)`（実カラムで 712px が 2/2 取得）。通知カラムでも当時は同じ距離で動いたとしていた（高さ 416px は約 105ms 後に取得、1424px では 250px は取得なし・712px は取得あり）が、**2026-12-01 の再計測で通知ではスクロール往復が取得されない（0/6）ことが分かった**（下記）。この「約 105ms 後に取得」は検索の実測として扱い、通知には当てはまらない。
 - 待ち: 16ms・50ms・300ms・数秒は取得される。**同一タスク内（0ms）と 1 フレーム（rAF）での即戻しは取得されない**ので、必ず `setTimeout` を使う。
 - 取得は `scrollTop = 0` の約 0.06〜0.9 秒後に起きる。監視は**先頭へ戻した後**に始める（往復中は `isScrolling()` で打ち切られるため）。
 - 直前の試行から約 4〜5 秒以内は取得されない例がある。自動更新の最小間隔（10 秒）では問題にならないが、二重実行ガード（`scrollRoundtripRunning`）は必要。
 - 手動更新（`triggerReload(true)`）の「`scrollTop = 0` の直後に往復を開始」も、深くスクロールした状態から実測で動く。
 - 検索・通知のタブは `<a role="tab">` で、`reselectTab()`（`div[role='tab']` のみ）では押せない。
+
+### 通知・検索の更新方式と X の内部動作（2026-12-01、画面を動かさない更新）
+
+従来は通知・検索とも「下へスクロール → 60ms 後に先頭へ戻す」往復で X に取得させていたが、画面が上下に動いて見えるため、スクロールせずに取得を促す方式へ変えた。`triggerReload` は通知を `triggerVisibilityRefresh`、検索を `triggerSearchShiftRefresh` へ振り分け、検索で必要な要素が見つからないときだけ従来の `triggerScrollRoundtrip` へ退避する。どちらも更新の最初に `primeNewnessBaseline()`、最後に `pinScrollTop` → `waitForNewTweet()` を呼ぶ（従来の往復と同じ後処理）。
+
+**X の内部動作（取得のきっかけ）**
+
+- 仮想リスト（AbsolutePower）の `_edgeProximity` が「先頭付近」の条件の **false → true** になった瞬間に `_handleNearTop` → `_fetchInitialOrTop` を呼び、最新側カーソル付きの要求（`SearchTimeline` / `NotificationsTimeline`）で取得する。
+- スクロール量は、タイムライン根元の要素の `getBoundingClientRect().top` から算出する（`scrollY` ではない）。そのため位置の読み出しを一時的にずらして `scroll` を発火し、戻して再発火すれば、実際にスクロールしなくても「先頭から離れて戻った」と認識される。
+- 通知ではこの経路が働かず、`visibilitychange`（非表示 → 表示）が取得のきっかけになる。
+
+**通知: `triggerVisibilityRefresh`**
+
+- `document` に own プロパティとして `visibilityState` / `hidden` を同一タスク内で hidden → visible に差し替え、各状態で `visibilitychange`（`bubbles: true`）を `document` に発火し、`finally` で必ず元の descriptor へ戻す（元が無ければ `delete`）。
+- 実際にカラムが非表示（Android の非アクティブタブなど）のときは、戻した後にもう一度 `visibilitychange` を発火して X に実際の状態を伝え直す。
+- 実測（Windows / WebView2、通知カラム高さ 377px）: 10 秒間隔で **24/24**・約 **7ms** 後に取得。フォーカス無し（素の CDP）6/6・ウィンドウ最小化 6/6（カラムの `visibilityState` は visible のまま）でも有効。実通知が 1 回の取得で先頭に表示され、`scrollTop` は 0 のまま。
+- 従来のスクロール往復は通知では **0/6**（X 自身の 30 秒周期の取得の 8 秒後・20 秒後に実施。定期取得とは区別できている）。
+- 通知に検索の方式（位置の偽装）は効かない（0/4）。
+
+**検索: `triggerSearchShiftRefresh`**
+
+- `findTimelineShiftTargets` が、`section[aria-labelledby]` 内の最初の `[data-testid="cellInnerDiv"]` の親から `section` の直下の子までの祖先を集める。セルが無い、祖先が `section` の子孫として連続して取れない（セルの親が `section` 自身など）ときは null で、従来のスクロール往復へ退避する。
+- それらの要素の `getBoundingClientRect` を own プロパティとして置き換え、`top` を `max(250px, ビューポート高さ × 0.5)`（`getScrollRoundtripDistance`）ぶん上へずらして返し、`window` に `scroll` を発火する。100ms（`SEARCH_SHIFT_HOLD_MS`）後に置き換えを元へ戻し（もとの descriptor を復元、無ければ `delete`）、`scroll` を再発火する。置き換えは `finish` で必ず先に元へ戻し、待っている間に別ページへ遷移していれば後処理（`pinScrollTop` / `waitForNewTweet`）はしない。
+- 実行中は `scrollRoundtripRunning` を立てる（常時監視が合成した `scroll` に反応して状態を乱さないため、かつ二重実行の防止）。再読み込み・dispose では `cancelSearchShift` で進行中の置き換えを元へ戻してタイマーを止める。
+- 実測（Windows / WebView2）: 根元要素（セルの親）のみ 2/2、セルの親〜`section` 直下の祖先すべて・祖先＋セルは 9/9（いずれも約 105ms 後に取得）。待ちは 60〜200ms で有効（中間の 100ms を採用）。`scrollY` の偽装は不要。取得が起きなかった回（X の間隔制限）の録画は 1 枚のままで、画面は動いていない。
+- 直前の取得から数秒以内は X が取得しない（定期取得の 3 秒後は 0/2）。自動更新の最小間隔（10 秒）では問題にならない。
+- 従来の往復の実測は検索で 3/3（約 106ms）。検索に `visibilitychange` は効かない（0/3）。
+
+**不採用にした案と理由**
+
+| 案                                                        | 結果・理由                                                                                                                   |
+| --------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| View Transitions で直前の画面を重ねたまま往復             | 取得は 3/3・本文の見た目は変わらないが、重ねた画面でクリックが効かなくなる可能性が高く、スクロールバーのつまみが動いてしまう |
+| `translateY` で見た目を打ち消しながら往復                 | X が要素の位置を見るため、スクロールがなかったことになり取得されない（通知・検索とも 0/3）                                   |
+| `focus` / `blur` → `focus` / `online`（offline → online） | 通知で 0/3                                                                                                                   |
+| IntersectionObserver のコールバック偽装・`scrollY` 偽装   | 検索で 0                                                                                                                     |
+| 通知に位置の偽装（検索の方式）                            | 0/4                                                                                                                          |
+| 検索に `visibilitychange`                                 | 0/3                                                                                                                          |
+
+**依存と注意**
+
+- **どちらの方式も X の画面の内部動作に依存する。** X の更新で効かなくなる可能性があるため、リリース前に実機で通知・検索の更新で取得が起きることを確認する（実機の検証は「実アプリ（WebView2）での検証手順」を参照。取得の有無は X の定期取得と区別して判定する）。
+- 差し替え（`visibilityState` / `hidden` / `getBoundingClientRect`）は必ず元へ戻す。もとの own descriptor を退避して復元し、退避が無いときだけ `delete` する（`delete` だけだと他者が定義した own プロパティを消す）。画面には要素・スタイルを加えない。
+- `scrollRoundtripRunning` は従来の往復と検索の置き換えで共有する実行中フラグ。常時監視（`handleScrollRoundtripPageChange` / `correctExternalScrollOffset`）の対象は `isScrollRoundtripPage`（通知・検索）のままで、**更新方式とは別**。更新の方式を変えても常時監視の対象は変えない。
+- 従来の `triggerScrollRoundtrip` は検索の退避用として残す（削除しない）。
 
 ### 通知ページの構造
 
@@ -102,13 +148,13 @@ inject の自前 UI 文言（ポップアップで開くメニュー、ヘッダ
   - ずれの補正（`correctExternalScrollOffset`）: 最後に観測した位置（`lastObservedTop`、初期値 `null`）が 0 で、今が 0 より下なら、ユーザーによるスクロールの可能性が無い限り `scrollTop = 0` に戻す。先頭以外→先頭以外の変化は補正しない。
   - ユーザーによるスクロールの可能性（`isLikelyUserScroll`。誤判定は常にこちらへ倒す）: ユーザー入力（`wheel` / `touchstart` / `keydown` / `mousedown`）から 1000ms 以内、マウスボタン・タッチが押されたまま（`mouseup` / `touchend` / `touchcancel` / `blur` まで）、ページを開いてから・`popstate`（戻る/進む）から 2000ms 以内（X が表示位置を復元することがあるため）。**縦に動かないホイール（`deltaY === 0`）は数えない**（カラム群の横スクロールを `scroll_event.ts` が親へ中継するため、数えると横スクロール直後の挿入でずれたまま固着する）。
   - 新着の報告: 先頭を表示している間に `absorb` が基準より新しいものを見つけたら、その場で報告する。基準が無ければ基準になるだけ（ページを開いて最初に表示された一覧は報告しない）。**先頭以外を表示している間は基準へ取り込まない**（取り込むと、下を読んでいる間に先頭へ入った新着が黙って吸収され、先頭へ戻っても報告されない）。先頭へ戻ったときの scroll イベントで報告される。
-  - 自動更新のスクロール往復の実行中（`scrollRoundtripRunning`）は補正・判定とも何もしない（往復の下方向スクロールを打ち消さないため）。
+  - 検索の位置の置き換え中・従来のスクロール往復の実行中（`scrollRoundtripRunning`）は補正・判定とも何もしない（往復の下方向スクロールや合成した `scroll` に反応して状態を乱さないため）。
   - 既存の更新時の判定（`primeNewnessBaseline` / `waitForNewTweet` / 先頭固定）は残している。同じ tracker を共有するので二重報告にはならない。
 - **DOM 監視に共有ハブ（`dom_observer.ts`）を使わない理由**: ハブは requestAnimationFrame でまとめて配信するため、描画されていないカラム（Android の非アクティブタブ、ダイアログ表示中に退避したカラム）では止まり、見ていないカラムの新着報告が遅れる。
 - **多重注入対策**: `window.__multiColumnX.disposeAutoReloadWatchers` で前回の監視を解除してから登録する（単体テストはモジュールを読み込み直すため、これが無いと前のテストのインスタンスが干渉する）。
 - **不採用**: 「自分で先頭へ戻したことがあるか（`hasProgrammaticTop`）＋ユーザー操作フラグ」方式（PR #204 の初版）。ずれは更新時にしか直らず、起動直後のデッドロックも解消できない。先頭でホイールを回しただけで、次に自分で先頭へ戻すまでユーザー扱いが続く。
 - **既知の限界**: 先頭でホイールを回した直後（1 秒以内）に X が挿入するとユーザー扱いになり、ユーザーが動かすまで自動更新が止まる（安全側）。WebView2 ではスクロールバーの押下で `mousedown` が届くことを CDP で確認済み（2026-10-07）。他プラットフォームのスクロールバー・実機（Android / macOS / Linux）は手動テストで確認する。
-- **計測時の注意**: 往復スクロールの直後に `NotificationsTimeline` の取得が起きない回があった（2026-10-07、高さ 336px の通知カラム。初回自動更新・手動更新とも、取得は X の 30 秒周期だけ）。上記「スクロール往復の実測パラメータ」の「約 105ms 後に取得」と食い違うため、往復の効き方は再計測が必要。`__TAURI_INTERNALS__.invoke` は書き換えられず、Tauri の IPC は CDP の Network にも出ないので、報告の確認はメインウィンドウ（`http://localhost:1420/`、`%LOCALAPPDATA%\com.natsuyasai.multicolumnx\EBWebView\DevToolsActivePort`）の未読バッジ（`[data-testid="unread-badge"]`）で行う。
+- **計測時の注意**: 往復スクロールの直後に `NotificationsTimeline` の取得が起きない回があった（2026-10-07、高さ 336px の通知カラム。初回自動更新・手動更新とも、取得は X の 30 秒周期だけ）。当時は食い違いの原因が分からなかったが、2026-12-01 の再計測で通知ではスクロール往復が取得されない（0/6）ことが分かり、通知は `visibilitychange` による更新へ変えた（上記「通知・検索の更新方式と X の内部動作」）。`__TAURI_INTERNALS__.invoke` は書き換えられず、Tauri の IPC は CDP の Network にも出ないので、報告の確認はメインウィンドウ（`http://localhost:1420/`、`%LOCALAPPDATA%\com.natsuyasai.multicolumnx\EBWebView\DevToolsActivePort`）の未読バッジ（`[data-testid="unread-badge"]`）で行う。
 
 ### 開発ビルドでの自動更新の二重実行（`useAutoReload`）
 
@@ -126,7 +172,8 @@ Chrome 拡張だけでは、カラムの寸法など実アプリ固有の条件�
 
 ### 未確認事項
 
-- 通知・検索のスクロール往復は通常の Chrome での実測のみ。macOS/Linux/Android のネイティブ WebView での `scrollingElement` とスクロールイベントの挙動は未確認（手動テストで確認する）。
+- 通知の `visibilitychange` 方式・検索の位置のずらし方式は Windows / WebView2 のみで実測。macOS / Linux / Android のネイティブ WebView での取得は未確認（手動テストで確認する）。従来のスクロール往復（検索の退避）は通常の Chrome での実測のみで、ネイティブ WebView での `scrollingElement` とスクロールイベントの挙動も未確認。
+- 検索の「最新」以外のタブ、`/notifications/mentions`（通知（@ポスト））、動画再生への影響、実際に非表示のカラム（Android の非アクティブタブなど）での通知の取得、取得が起きた回の見た目（画面が動かないことの目視）は未確認。
 - 体感（位置ジャンプの見え方）は目視での評価が必要。
 - フォロー中の更新間隔は最低 1 分が必要とのユーザー申告があるが、実測では未確認。60 秒未満のカラムへの警告や下限は設けていない。
 
